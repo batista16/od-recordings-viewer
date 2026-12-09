@@ -1,5 +1,5 @@
 name: SafeKeep Viewer for OverDrive
-version: "0.3.0"
+version: "0.3.1"
 slug: od_recordings_viewer
 description: >-
   Browse the dashcam and sentry footage OverDrive's SafeKeep uploaded from your

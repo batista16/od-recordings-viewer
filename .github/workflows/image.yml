@@ -39,7 +39,10 @@ jobs:
           for i in $(seq 20); do curl -fs http://127.0.0.1:8099/local/events.html -o "$T/p.html" && break; sleep 0.5; done
           grep -q 'overlay' "$T/p.html"
           curl -fs 'http://127.0.0.1:8099/api/recordings' | grep -q '"success"'
-          kill $pid
+          # A stop (SIGTERM) must end the server promptly and cleanly.
+          kill -TERM $pid
+          timeout 5 tail --pid=$pid -f /dev/null
+          wait $pid
 
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3

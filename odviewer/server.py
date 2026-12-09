@@ -8,6 +8,7 @@ import json
 import mimetypes
 import re
 import shutil
+import signal
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -760,4 +761,17 @@ def serve(app: App, host: str, port: int) -> None:
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     print(f"[viewer] listening on http://{host}:{port}/", flush=True)
-    httpd.serve_forever()
+
+    # In a container this is PID 1, which ignores SIGTERM by default: without a handler a
+    # stop waits for the kill timeout and the Supervisor reports the add-on as errored.
+    def _stop(signum, frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _stop)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        print("[viewer] stopped", flush=True)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Stops cleanly: stopping or restarting the add-on no longer ends in an error state after
+  the kill timeout.
+
 ## 0.3.0
 
 - First public release, as "SafeKeep Viewer for OverDrive".
