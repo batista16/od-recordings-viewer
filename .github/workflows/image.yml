@@ -47,6 +47,18 @@ jobs:
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
+      - name: Container stops cleanly (PID 1, like the Supervisor's docker stop)
+        run: |
+          docker buildx build --load -t odv-test .
+          docker run -d --name odv odv-test
+          sleep 3
+          docker logs odv
+          start=$(date +%s); docker stop -t 10 odv; took=$(( $(date +%s) - start ))
+          code=$(docker inspect -f '{{.State.ExitCode}}' odv)
+          docker logs odv | tail -3
+          echo "stop took ${took}s, exit code ${code}"
+          test "$code" = 0 && test "$took" -lt 5
+
       - uses: docker/login-action@v3
         if: github.ref_type == 'tag'
         with:
