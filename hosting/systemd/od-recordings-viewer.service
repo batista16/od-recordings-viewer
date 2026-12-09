@@ -1,0 +1,24 @@
+# Run the viewer directly on the machine that receives the SafeKeep uploads
+# (e.g. the SFTP server), no container needed. Python 3.9+ only; ffmpeg optional
+# (used for thumbnails of driving clips).
+#
+#   sudo cp -r od-recordings-viewer /opt/
+#   sudo cp hosting/systemd/od-recordings-viewer.service /etc/systemd/system/
+#   write /opt/od-recordings-viewer/config.json (see README), then:
+#   sudo systemctl enable --now od-recordings-viewer
+[Unit]
+Description=SafeKeep Viewer for OverDrive
+After=network-online.target local-fs.target
+
+[Service]
+WorkingDirectory=/opt/od-recordings-viewer
+ExecStart=/usr/bin/python3 -m odviewer --config /opt/od-recordings-viewer/config.json
+User=nobody
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/od-recordings-viewer/data
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

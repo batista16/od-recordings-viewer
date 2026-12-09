@@ -1,0 +1,13 @@
+.git
+.github
+dist
+data
+config.json
+**/__pycache__
+**/*.pyc
+od_recordings_viewer
+tools
+# Only the Recordings page of OverDrive's web UI is served; skip the other car pages.
+upstream/web/local/*
+!upstream/web/local/events.html
+!upstream/web/local/manifest.json

@@ -1,0 +1,64 @@
+/*
+ * od-recordings-viewer: hide the parts of OverDrive's page that only make sense on the car.
+ * Selectors are OverDrive's own; if an update renames one, the item simply shows again.
+ */
+
+/* App navigation: the viewer is just the Recordings page. */
+html.odv #sidebar,
+html.odv #sidebarOverlay,
+html.odv .app-bottom-nav,
+html.odv .mobile-header .menu-toggle { display: none !important; }
+html.odv .main-content { margin-left: 0 !important; }
+/* app-shell pads the page for its phone bottom nav (html.has-bottom-nav); the nav is hidden. */
+html.odv.has-bottom-nav .main-content { padding-bottom: 0 !important; }
+/* OverDrive caps page content at 1440px, left-aligned (revamp.css, events.html). The viewer
+   is a single wide recordings grid, so let the header and the list use the full width. */
+html.odv .main-content > .page-header,
+html.odv .main-content > .page-body,
+html.odv .main-content > .events-container { max-width: none !important; }
+/* The phone bar leads with OverDrive's app mark, a link to its Dashboard: not served here. */
+html.odv .mobile-header .mh-lead { display: none !important; }
+/* In Home Assistant (framed, see overlay.js) HA's own bar sits above the page on a phone;
+   OverDrive's phone bar under it was a second title bar (69px, sticky). The theme picker
+   moves into the "All Recordings" row, kept to that row's height. */
+html.odv-framed .mobile-header { display: none !important; }
+html.odv-framed .recordings-header > #bydThemePicker.is-docked {
+    align-self: center; margin: -13px 0; margin-inline-start: auto;
+}
+html.odv-framed .recordings-header > #bydThemePicker.is-docked .byd-theme-fab { background: transparent; }
+
+/* Read-only: no delete, no multi-select (it exists for batch delete). */
+html.odv .action-btn.delete,
+html.odv #selectModeBtn,
+html.odv #selectToolbar { display: none !important; }
+
+/* Car-only pages and features. */
+html.odv a[href*="factory-dvr"] { display: none !important; }
+/* "Create AI evidence pack": built by the car's daemon (GenAiIncidentPacks), not served
+   here. The button has no id/class of its own, so match its onclick. */
+html.odv .action-btn[onclick*="createIncidentPack"] { display: none !important; }
+
+/* The storage filter is the car's Internal / SD card / USB, which doesn't apply to
+   SafeKeep footage. (Multi-source setups may map sources onto it later.) */
+html.odv [data-filter-row="storage"] { display: none !important; }
+
+/* Attribution footer added by overlay.js */
+.odv-credit {
+    margin: auto auto 0; padding: 16px 16px 0; max-width: 900px;
+    font-size: 12px; line-height: 1.5; text-align: center; opacity: .6;
+}
+.odv-credit a { color: inherit; text-decoration: underline; }
+/* The Timeline sizes itself to the viewport, less a 16px bottom margin (8px when short). In that
+   mode the credit sits on one line inside that margin instead of under the page, which made it scroll.
+   Phones on their side (8px margin) keep it in the flow: always credited, a small scroll there. */
+html.odv.tlv-on:not(.tlv-short-on) .odv-credit {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 1;
+    margin: 0 auto; padding: 0 16px; max-width: none;
+    font-size: 11px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* The Timeline leaves 16px under itself, but the container pads 32px: the rest scrolled. */
+html.odv.tlv-on:not(.tlv-short-on) .events-container { padding-bottom: 16px; }
+
+/* Timeline: the "Live" link opens the car's live camera page, which isn't served here. */
+html.odv .tlv-live { display: none !important; }

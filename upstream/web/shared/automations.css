@@ -1,0 +1,1418 @@
+/*
+ * Overdrive — Automation visuals.
+ *
+ * Chrome 58 / Android 7.1 floor (BYD DiLink head-unit WebView), assets ship
+ * raw with no build step. Two hard constraints drive the choices here:
+ *   - flex `gap:` is Chrome 84+ and is SILENTLY IGNORED on-car, so every
+ *     intra-row spacing uses sibling margins (`> * + *`), the same idiom the
+ *     charging / notifications pages use.
+ *   - `:has()` is Chrome 105+, so the "dim Save while the form is invalid"
+ *     affordance is driven by a JS-toggled `.is-disabled` class (see
+ *     automations.js `_syncSaveDisabled`), NOT a `:has(.invalid)` selector.
+ * All colours / radii come from the shared design tokens (design-tokens.css)
+ * — no raw hex, no ad-hoc pixel radii.
+ */
+
+/* ===== LIST SECTION HEADER ===== */
+.automations-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+}
+.automations-section-head > * + * { margin-left: 12px; }   /* flex gap ignored on Chrome-58 */
+/* Multiple trailing buttons in a section header (Groups: Export / Import / New).
+   Wraps on a narrow head unit rather than squeezing the title. */
+.automations-section-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.automations-section-actions > * + * { margin-left: 8px; }
+.automations-section-title {
+    font-size: 12px; font-weight: 600;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--text-secondary);
+    margin: 0;
+}
+
+/* ===== LIST SORT ROW ===== */
+/* Mirrors .community-sort-row / .community-sort-select (community-automations.css)
+   so the two automation surfaces read identically. Duplicated (not reused) so this
+   stylesheet stays self-contained — the community CSS is a separate feature file. */
+.automations-sort-row {
+    display: flex;
+    align-items: center;
+    margin-bottom: 16px;
+}
+.automations-sort-row > * + * { margin-left: 10px; }   /* flex gap ignored on Chrome-58 */
+.automations-sort-label {
+    font-size: 13px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+.automations-sort-select {
+    flex: 1;
+    max-width: 280px;
+    padding: 9px 12px;
+    border-radius: var(--radius-md, 12px);
+    background: var(--bg-elevated, #1a1a1a);
+    border: 1px solid var(--border-default, #333);
+    color: var(--text-primary, #fff);
+    font-size: 14px;
+    font-family: inherit;
+    -webkit-appearance: none;
+    appearance: none;
+}
+.automations-sort-select:focus {
+    outline: none;
+    border-color: var(--primary, #3b82f6);
+}
+.automations-sort-select option {
+    background: var(--bg-elevated, #1a1a1a);
+    color: var(--text-primary, #fff);
+}
+[dir="rtl"] .automations-sort-row > * + * { margin-left: 0; margin-right: 10px; }
+
+/* ===== EMPTY STATE ===== */
+.empty-state { text-align: center; padding: 48px 24px; color: var(--text-muted); }
+.empty-state svg { width: 48px; height: 48px; margin-bottom: 16px; opacity: 0.4; }
+.empty-state p { font-size: 14px; margin-bottom: 6px; color: var(--text-secondary); }
+.empty-state .empty-state-hint { font-size: 13px; margin-bottom: 20px; color: var(--text-muted); }
+
+/* ===== STRING FIELD WITH WARNING (e.g. shell-command action) ===== */
+/* Wraps a string input + an amber caution box, matching the key-mapping shell
+   field. The wrapper carries the .variable-input class the form adds, so its
+   type-change teardown (querySelectorAll('.variable-input').remove()) still
+   clears it correctly. */
+/* The wrapper stands in for a full-width textarea in the flex .inputs row, so it
+   must claim the full row (overriding the default 0 0 25% / responsive 50% that
+   every direct .inputs child otherwise gets) and stack the field above the
+   warning. Without the !important-strength override via a more specific selector,
+   the shell field is squeezed into a quarter-width column and the warning
+   overlaps it — the reported misalignment. */
+.form-grid .row .inputs > .string-with-warning {
+    flex: 0 0 100%;
+    display: flex;
+    flex-direction: column;
+    margin: 10px 0;
+    padding: 0 5px;
+    box-sizing: border-box;
+}
+/* field → warning box (flex gap ignored on Chrome-58). */
+.form-grid .row .inputs > .string-with-warning > * + * { margin-top: 8px; }
+/* The textarea now lives inside the wrapper, so the `.inputs > textarea`
+   full-width rule no longer reaches it — restore its size here. */
+.string-with-warning > textarea {
+    width: 100%;
+    min-height: 6em;
+    resize: vertical;
+    box-sizing: border-box;
+}
+.field-warning {
+    display: flex; align-items: flex-start;
+    padding: 8px 12px; border-radius: 10px;
+    background: rgba(255, 179, 0, 0.10);
+    border: 1px solid rgba(255, 179, 0, 0.35);
+    font-size: 12px; line-height: 1.45; color: var(--text-secondary);
+}
+/* icon → text (flex gap ignored on Chrome-58, which butted the glyph against the copy). */
+.field-warning > * + * { margin-left: 8px; }
+/* min-width:0 so the message wraps inside the box instead of widening the row. */
+.field-warning > span { min-width: 0; }
+.field-warning svg { width: 16px; height: 16px; flex: none; color: #ffb300; margin-top: 1px; }
+
+/* Neutral (info) note — same shape as .field-warning but calm blue, used for the
+   "How variables work" help under the Set Variable action / Variable condition. */
+.field-help {
+    display: flex; align-items: flex-start;
+    padding: 8px 12px; border-radius: 10px; margin-top: 8px;
+    background: rgba(59, 130, 246, 0.10);
+    border: 1px solid rgba(59, 130, 246, 0.30);
+    font-size: 12px; line-height: 1.5; color: var(--text-secondary);
+}
+/* icon → prose (flex gap ignored on Chrome-58). The icon-less variants of this box
+   (zone hint, .cloud-warning) hold a bare text node, so this matches nothing there. */
+.field-help > * + * { margin-left: 8px; }
+/* min-width:0 so the prose wraps inside the box rather than widening its row. */
+.field-help > div { min-width: 0; }
+.field-help svg { width: 16px; height: 16px; flex: none; color: #3b82f6; margin-top: 1px; }
+.field-help p { margin: 0 0 4px; }
+.field-help p:last-child { margin-bottom: 0; }
+.field-help code {
+    font-family: var(--font-mono, monospace); font-size: 11px;
+    padding: 0 3px; border-radius: 4px; background: rgba(127,127,127,0.18);
+}
+
+/* ===== ICON BUTTONS (automation-specific — no shared equivalent) ===== */
+.icon-btn {
+    background: none; border: 1px solid var(--border-default); border-radius: var(--radius-sm); padding: 6px;
+    color: var(--text-secondary); cursor: pointer; font-size: 12px;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; flex-shrink: 0;
+    transition: background 0.2s, color 0.2s, border-color 0.2s;
+}
+.icon-btn svg { width: 16px; height: 16px; display: block; }
+.icon-btn:hover { background: var(--bg-elevated); color: var(--text-primary); border-color: var(--border-default); }
+.icon-btn.danger { color: var(--danger); }
+.icon-btn.danger:hover { border-color: var(--danger); background: rgba(239,68,68,0.08); color: var(--danger); }
+
+/* ===== FORM ===== */
+.form-grid input, .form-grid select, .form-grid textarea {
+    padding: 10px 12px; background: var(--bg-elevated); border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm); color: var(--text-primary); font-size: 14px; font-family: inherit;
+}
+/* Selects need appearance:none + a custom chevron, or Chrome 58 (the head-unit
+   WebView) paints the native OS control chrome — a clashing default arrow and
+   system-styled popup that doesn't match the app. Mirrors .select-control in
+   styles.css so the automation dropdowns look identical to the key-mapping ones. */
+.form-grid select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 32px;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+}
+.form-grid select:focus {
+    outline: none;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(0, 212, 170, 0.15);
+}
+.form-grid select option {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    padding: 8px;
+}
+
+/* Native <input type=time> (createTimeInput) inherits the .form-grid input box
+   above, but Chrome-58 WebKit paints the INTERNAL time chrome (digits, spin
+   buttons, the clock icon) in default light-theme colours that clash with the
+   dark M3 UI. Recolour those pseudo-elements to match. The box (bg/border/radius)
+   is already correct via the shared .form-grid input rule. */
+.form-grid input.time { cursor: pointer; }
+/* Recolour ONLY the digit text of the native time field so it reads on the dark
+   theme. Deliberately DO NOT style ::-webkit-inner-spin-button or
+   ::-webkit-calendar-picker-indicator — touching those on the Chrome-58 head-unit
+   WebView can suppress the native time popup (regression seen when they were
+   restyled/hidden). The field box (bg/border/radius) is already themed by the
+   shared .form-grid input rule; the native picker opens on tap as normal. */
+.form-grid input.time::-webkit-datetime-edit,
+.form-grid input.time::-webkit-datetime-edit-hour-field,
+.form-grid input.time::-webkit-datetime-edit-minute-field,
+.form-grid input.time::-webkit-datetime-edit-ampm-field,
+.form-grid input.time::-webkit-datetime-edit-text,
+.form-grid input.time::-webkit-datetime-edit-fields-wrapper {
+    color: var(--text-primary);
+}
+.form-grid input.time:focus {
+    outline: none;
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 2px rgba(0, 212, 170, 0.15);
+}
+.form-grid .label {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-primary);
+    display: flex;
+    align-items: center;
+    line-height: 1.2;
+}
+.form-grid .description {
+    font-size: 13px;
+    color: var(--text-muted);
+    line-height: 1.4;
+    margin-top: 2px;
+}
+.form-grid .form-empty {
+    font-size: 14px;
+    color: var(--text-muted);
+    line-height: 1.5;
+}
+.form-grid .section {
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-subtle);
+}
+.form-grid .section:last-of-type {
+    border-bottom: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+}
+.form-grid .invalid {
+    border-color: var(--danger);
+}
+/* `:has()` is Chrome 105+ (head unit is Chrome 58); the disabled-Save look is
+   driven by the .is-disabled class automations.js toggles when a field is
+   invalid. Mirrors .btn-primary:disabled. */
+#formCard #saveBtn.is-disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+.form-grid .row {
+    display: flex;
+    flex-wrap: wrap;
+    margin: 8px 0;
+}
+.form-grid .row .inputs {
+    display: flex;
+    flex-wrap: wrap;
+    margin-bottom: 5px;
+    /* Basis + min-width:0: a wide child (a nested If/Loop block) used to stretch the
+       column past a phone's card edge (flex items default to min-width:auto). When the
+       row is too narrow for icon + fields + row controls, the controls wrap below
+       instead of squeezing the fields. */
+    flex: 1 1 220px;
+    min-width: 0;
+    align-items: center;
+}
+/* Inter-input spacing is a sibling margin (flex gap is ignored on Chrome-58); the
+   negative row inset cancels the outermost children's side margins so the grid stays
+   flush with the card edge. */
+.form-grid .row .inputs { margin-left: -5px; margin-right: -5px; }
+.form-grid .row .inputs > *, .form-grid .row > .input {
+    /* INTRINSIC wrapping, not viewport breakpoints. The old rule stepped
+       25% → 50% → 100% on @media (max-width), which asks "how wide is the SCREEN?"
+       when the real question is "how wide is THIS cell?" — and the two diverge badly,
+       because a cell sits inside the sidebar offset, .page-body padding, .card padding
+       and (for a nested If/Loop or condition group) one or more .nested-actions /
+       .condition-group insets. At the head unit's landscape width the media query
+       picked the 50% branch while the actual space suited one field per line, and every
+       nesting level shrank the cell further with no floor to stop it.
+       `flex: 1 1 200px` instead means: take 200px if you can, share the surplus, wrap
+       when you can't — so the row reflows on ACTUAL available width at any nesting
+       depth, on a 360px phone, and on a desktop browser, with no breakpoints to keep in
+       sync. min-width lets a cell dip slightly under the basis before wrapping rather
+       than overflowing the card (which is overflow:hidden, so overflow would CLIP). */
+    flex: 1 1 200px;
+    min-width: 160px;
+    max-width: 100%;
+    margin: 5px;
+    box-sizing: border-box;
+}
+/* A textarea (and the shell field's wrapper) always claims its own full line —
+   flex-basis:100% beats the 200px basis above and forces a wrap on both sides. */
+.form-grid .row .inputs > textarea {
+    flex: 1 1 100%;
+    margin: 10px 0;
+    min-height: 6em;
+    resize: vertical;
+}
+/* Very narrow cabins / phones in portrait: drop the floor so a single field can still
+   fit its line instead of being forced wider than the card. */
+@media (max-width: 420px) {
+    .form-grid .row .inputs > *, .form-grid .row > .input {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+}
+/* Every dropdown/field in an inputs row fills its flex cell, so a row of
+   type + value selects (e.g. Play Audio: sound + channel + loop) all render the
+   SAME width instead of each sizing to its longest option — a Chrome-58 flex
+   quirk where equal flex-basis still lets intrinsic content width leak through. */
+.form-grid .row .inputs > .input,
+.form-grid .row .inputs > select,
+.form-grid .row .inputs > input {
+    width: 100%;
+    min-width: 0;
+}
+.form-grid .row .inputs > .type-selector {
+    display: flex;
+    align-items: center;
+}
+/* The type-selector shares its cell between the dropdown and an optional info icon;
+   let the dropdown take the remaining space so it lines up in width with the sibling
+   value dropdowns. */
+.form-grid .row .inputs > .type-selector > select,
+.form-grid .row .inputs > .type-selector > .input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.form-grid .row .inputs > .type-selector > .description-icon {
+    width: 20px;
+    height: 20px;
+    color: var(--text-muted);
+    cursor: pointer;
+    flex: 0 0 auto;
+    /* The glyph stays 20px, but the TAP target grows to 34px via padding that is pulled
+       back out with negative margins, so the icon is reachable on a moving car without
+       changing the row's visual metrics. box-sizing:content-box keeps the SVG at its
+       declared 20px rather than shrinking it to fit the padding. The side values are the
+       original 3px gap minus the 7px padding (= -4px), preserving the previous spacing. */
+    box-sizing: content-box;
+    padding: 7px;
+    margin: -7px -4px;
+    -webkit-tap-highlight-color: transparent;
+}
+.form-grid .row .inputs > .type-selector > .description-icon:hover { color: var(--text-primary); }
+.description-tooltip {
+    position: absolute;
+    background: var(--panel-overlay-bg-strong);
+    border: 1px solid var(--brand-primary);
+    border-radius: var(--radius-md);
+    padding: 12px 16px;
+    pointer-events: none;
+    opacity: 0;
+    z-index: 9999;
+    transition: opacity 0.15s;
+    min-width: 200px;
+    max-width: 260px;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    color: var(--text-primary);
+    font-size: 13px;
+    line-height: 1.4;
+}
+/* Ambient-colour swatch grid — matches the Vehicle Control page's colour picker
+   (round chips + active ring) instead of the old drag-a-gradient slider. The value
+   stored is still the 1-based palette index; this is just a friendlier front-end. */
+.form-grid .row .inputs > .colour-swatches,
+.form-grid .cond-value-body > .colour-swatches {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0 6px;
+    padding: 4px 0;
+    border: none;
+    background: none;
+    height: auto;
+}
+.form-grid .row .inputs > .colour-swatches .colour-swatch,
+.form-grid .cond-value-body > .colour-swatches .colour-swatch {
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    /* child margins for spacing — flex `gap` is unsupported on Chrome-58 WebView */
+    margin: 3px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-transition: all .15s; transition: all .15s;
+}
+.form-grid .row .inputs > .colour-swatches .colour-swatch:hover,
+.form-grid .cond-value-body > .colour-swatches .colour-swatch:hover {
+    -webkit-transform: scale(1.15); transform: scale(1.15);
+}
+.form-grid .row .inputs > .colour-swatches .colour-swatch.active,
+.form-grid .cond-value-body > .colour-swatches .colour-swatch.active {
+    border-color: var(--vc-text-primary, #fff);
+    box-shadow: 0 0 6px currentColor;
+    -webkit-transform: scale(1.1); transform: scale(1.1);
+}
+.form-grid .cond-value-body > .colour-swatches { margin: 0; }
+.description-tooltip.visible {
+    opacity: 1;
+}
+/* MQTT twin line inside the signal tooltip — a quiet footnote under the description,
+   separated by the same hairline the panels use. Muted caption + monospace key so the
+   telemetry key is copyable-looking without competing with the description text. */
+.description-tooltip .description-mqtt {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.description-tooltip .description-mqtt code {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    color: var(--text-secondary);
+    /* wrap rather than overflow the 260px tooltip: an `area`-addressed signal lists
+       several keys, and Chrome-58 has no `overflow-wrap: anywhere`. */
+    word-break: break-all;
+}
+.form-grid .row .inputs > .type-selector > .input {
+    flex: 1;
+}
+.form-grid .delete-container {
+    margin-left: auto;
+    align-items: center;
+    display: flex;
+    margin-bottom: 5px;
+}
+/* Row actions (move up / move down / delete) sit together; sibling margin gives the
+   gap since Chrome-58 ignores flex gap. */
+.form-grid .delete-container > * + * { margin-left: 6px; }
+/* Reorder arrows reuse .icon-btn; brand-tint on hover, and the disabled end arrow
+   (.unknown) is dimmed + non-interactive by the shared .unknown rule below. */
+.form-grid .move-up:hover, .form-grid .move-down:hover {
+    border-color: var(--brand-primary); color: var(--brand-primary);
+}
+.form-grid .move-up.unknown, .form-grid .move-down.unknown { pointer-events: none; }
+.form-grid .add-button {
+    margin-top: 12px;
+}
+.form-grid .unknown {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+/* Form action row (Cancel / Save). Sibling-margin gap for Chrome-58. */
+.form-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 24px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border-subtle);
+}
+.form-actions > * + * { margin-left: 12px; }
+
+/* ===== AUTOMATION LIST CARDS ===== */
+/* Space stacked list cards like the shared `.card + .card` rhythm. */
+#automationList > * + *,
+#groupList > * + * { margin-top: 16px; }
+#automationList .card.disabled {
+    opacity: 0.6;
+}
+#automationList .header,
+#groupList .header {
+    display: flex;
+    align-items: center;
+    padding: 16px 20px;
+    word-break: break-word;
+}
+/* icon actions / info spacing via sibling margins (flex gap ignored on Chrome-58). */
+#automationList .header > * + *,
+#groupList .header > * + * { margin-left: 6px; }
+#automationList .info,
+#groupList .info {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-primary);
+}
+#automationList .actions,
+#groupList .actions {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+}
+@media (max-width: 773px) {
+    /* Four action buttons wrap to two-per-row on narrow devices. */
+    #automationList .actions,
+    #groupList .actions {
+        max-width: 84px;
+    }
+}
+#automationList .actions > *,
+#groupList .actions > * {
+    margin-left: 6px;
+    margin-top: 3px;
+    margin-bottom: 3px;
+}
+#automationList .body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 20px 16px;
+}
+#automationList .body > * + * { margin-left: 8px; }
+#automationList .status-text {
+    display: inline-flex;
+    align-items: center;
+    font-size: 13px;
+    color: var(--text-secondary);
+}
+#automationList .status-text > * + * { margin-left: 8px; }
+#automationList .status-dot.manual {
+    background: var(--warning);
+    animation: none;
+}
+.automation-mode-select {
+    min-width: 132px;
+    max-width: 168px;
+}
+.automation-form-mode-select {
+    min-width: 180px;
+}
+@media (max-width: 420px) {
+    #automationList .body {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    #automationList .body > * + * {
+        margin-left: 0;
+        margin-top: 10px;
+    }
+    .automation-mode-select {
+        width: 100%;
+        max-width: none;
+    }
+}
+
+/* Nested condition groups — a bordered card per group so the (A AND B) OR (…)
+   structure reads visually. Purely presentational; the flat conditions above are
+   unaffected. */
+.condition-groups { margin-top: 12px; }
+.condition-group.card {
+    border: 1px solid var(--border-subtle);
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+    background: var(--surface-2, rgba(255,255,255,0.03));
+}
+.condition-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+.condition-group-header .label { font-weight: 600; }
+.condition-group .logic-select { margin-bottom: 8px; }
+/* Both nested rows also carry the `row` class, so their .inputs children already get
+   `margin: 5px` from the generic `.form-grid .row .inputs > *` rule. The `gap: 8px`
+   these two used to declare was therefore dead on the Chrome-58 head unit AND
+   double-counted (5px margins + 8px gap = 13px) on modern engines — the two surfaces
+   disagreed. Dropping it leaves the SAME sibling-margin spacing the flat rows use, so
+   nested and flat rows line up identically everywhere. */
+.condition-group-row {
+    display: flex;
+    align-items: flex-start;
+    margin-bottom: 8px;
+}
+.condition-group-row > * + * { margin-left: 8px; }   /* inputs → delete button */
+.condition-group-row .inputs { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; }
+.add-group-button { margin-top: 4px; }
+
+/* Nested action editors (loop body, if then/else). Indented bordered block so the
+   nesting reads clearly. Independent of the flat action rows. */
+.nested-actions {
+    margin: 8px 0 4px 0;
+    padding: 10px;
+    border-left: 3px solid var(--accent, #4a90d9);
+    border-radius: 0 8px 8px 0;
+    background: var(--surface-2, rgba(255,255,255,0.03));
+}
+.nested-actions-label {
+    font-weight: 600;
+    font-size: 13px;
+    margin-bottom: 6px;
+    color: var(--text-secondary);
+}
+.nested-action-row {
+    display: flex;
+    align-items: flex-start;
+    margin-bottom: 8px;
+}
+.nested-action-row > * + * { margin-left: 8px; }   /* inputs → reorder/delete controls */
+.nested-action-row .inputs { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; }
+
+/* Dynamic condition-value editor (expression engine). The value box gains a small
+   segmented mode toggle: Value (constant) / Variable (${var:…}) / Signal (${signal:…}).
+   Purely additive — a constant condition looks the same, just with the toggle above. */
+.cond-value-wrap {
+    /* Column: the compact segmented toggle sits ABOVE the value body. As a .inputs
+       flex cell it is stretched to the cell width, so align children to the start
+       (Chrome-58: flex `gap` is ignored — child margins provide the 4px stack gap). */
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+}
+/* Location-zone picker: a dropdown of Safe Location zones + "none", with an inline
+   create form (name / lat / long / radius). Column stack; margins stand in for flex gap
+   (Chrome-58 ignores `gap`). */
+.zone-picker { display: flex; flex-direction: column; align-items: stretch; }
+.zone-new-form { display: flex; flex-wrap: wrap; margin-top: 6px; }
+.zone-new-form:empty { display: none; }
+.zone-field { display: flex; flex-direction: column; margin-right: 8px; margin-bottom: 6px; }
+.zone-field > span { font-size: 11px; opacity: 0.75; margin-bottom: 2px; }
+.zone-field > .input { min-width: 120px; }
+.zone-error { flex-basis: 100%; color: #ff6b6b; font-size: 12px; min-height: 14px; }
+.zone-picker .field-help { margin-top: 4px; }
+
+/* Per-attribute selectors of a chosen signal (side / area / seat / units …), used by both
+   the condition-RHS signal picker and the flow actions' LHS address picker. Row-wrapped so
+   a 2-attribute signal (seat climate: type + area) stays on one line when it fits.
+   margin-top stands in for the column gap — Chrome-58 ignores flex `gap`. */
+.cond-signal-attrs {
+    display: flex;
+    flex-wrap: wrap;
+}
+.cond-signal-attrs:empty { display: none; }   /* no attributes → no empty gap under the select */
+.cond-signal-attr {
+    margin-top: 4px;
+    margin-right: 6px;
+}
+
+/* ===== LIVE SIGNAL HINT =====
+   "reads X right now" + the signal's allowed values, under a signal picker. Read-only
+   affordance: muted, non-interactive, and it collapses when no signal is chosen so an
+   unconfigured row looks exactly as it did before. */
+.signal-hint {
+    /* FULL-WIDTH BLOCK, always below the picker — never a flex sibling beside it.
+       .cond-value-body is `display:flex` (a ROW), so an un-styled hint div became a second
+       column and squeezed the signal <select> into a narrow strip. flex-basis:100% +
+       order:99 pushes it onto its own line after the control, in both that row container
+       and the column container used by the flow-action picker. */
+    flex: 0 0 100%;
+    order: 99;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    /* Theme-tracking well over the card. Deliberately NOT the `var(--surface-2, …)`
+       pattern used by some siblings here: --surface-2 is undefined in design-tokens.css,
+       so those silently fall back to white-alpha and nearly vanish on the light theme. */
+    background: var(--surface-container-high);
+    font-size: 11px;
+    line-height: 1.45;
+}
+.signal-hint:empty { display: none; }
+.form-grid .row .inputs > .step-reading { flex: 0 0 100%; }
+.signal-hint-now { display: flex; align-items: baseline; }
+.signal-hint-label {
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-secondary, #9aa);
+    margin-right: 6px;
+}
+.signal-hint-value {
+    font-weight: 600;
+    /* Tabular-ish: a ticking number must not reflow the row on every poll. */
+    font-variant-numeric: tabular-nums;
+}
+.signal-hint-value.unknown { font-weight: 400; opacity: 0.55; font-style: italic; }
+.signal-hint-vocab, .signal-hint-mqtt {
+    color: var(--text-secondary, #9aa);
+    margin-top: 2px;
+    word-break: break-word;
+}
+/* 11px, not 10px: the page's smallest existing label is 12px, and this is read at
+   arm's length in a car. */
+.signal-hint-mqtt { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+.cond-mode-toggle {
+    /* inline-flex + align-self:flex-start so the pill HUGS its 2-3 buttons instead of
+       stretching to the full cell width (that stretch was the "elongated dark
+       background" — the tinted track ran the whole row with the buttons bunched left).
+       margin-bottom stands in for the column gap (Chrome-58 has no flex gap). */
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-self: flex-start;
+    max-width: 100%;
+    background: var(--surface-2, rgba(255,255,255,0.05));
+    border-radius: 6px;
+    padding: 2px;
+    margin-bottom: 4px;
+    box-sizing: border-box;
+}
+.cond-mode-btn {
+    font-size: 11px;
+    line-height: 1.2;
+    padding: 3px 8px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary, #9aa);
+    border-radius: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+/* Even spacing between the segmented buttons without flex gap (Chrome-58). */
+.cond-mode-toggle > .cond-mode-btn + .cond-mode-btn { margin-left: 2px; }
+.cond-mode-btn.active {
+    background: var(--accent, #4a90d9);
+    color: #fff;
+}
+/* Body fills the cell width so the value input/select lines up with sibling
+   dropdowns in the row, while the toggle above stays compact. */
+/* flex-wrap so the full-width .signal-hint below the control can move to its own line
+   instead of competing with the input for horizontal space. */
+.cond-value-body { display: flex; flex-wrap: wrap; width: 100%; }
+.cond-value-body > .input,
+.cond-value-body > select,
+.cond-value-body > input { width: 100%; min-width: 0; box-sizing: border-box; }
+.cond-ref-input, .cond-ref-signal { min-width: 0; width: 100%; }
+/* A condition row carrying the Value/Variable/Signal editor: that cell is a 2-line
+   stack (a small mode toggle above the input) and is taller than the sibling
+   type/comparator selects. The default `.inputs { align-items: center }` floats those
+   1-line selects to the MIDDLE of the tall cell, so the value box reads below them — the
+   reported "strip misaligns / box moves down". Top-align the row so the toggle and the
+   sibling selects share the same top edge; the value input then sits one line under the
+   toggle as a tidy 2-row cell (no centering drift, no brittle magic offsets). */
+.form-grid .row .inputs.has-cond-value { align-items: flex-start; }
+
+/* Cloud-dependency warning banner — shown at the top of the automation form when a
+   cloud-only action (lock/unlock/flash/find-car) is used but BYD Cloud isn't set up. */
+.cloud-warning {
+    margin: 0 0 12px 0;
+    padding: 10px 12px;
+    border-left: 3px solid var(--warn, #e0a030);
+    border-radius: 0 8px 8px 0;
+    background: var(--warn-bg, rgba(224,160,48,0.12));
+    color: var(--text-primary, #e8e8e8);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+/* ── Action Groups ──────────────────────────────────────────────────────────
+   The group editor's name field (saved-group cards share the #automationList card
+   rules). Chrome-58 safe: plain flexbox with explicit margins (no flex `gap`),
+   no :is()/:has()/logical props. */
+
+/* Group editor name row — label above a FULL-WIDTH input, matching the Add-tab
+   name box and the rest of the form fields (was rendering at content width). */
+.form-grid .name-row {
+    display: block;
+    margin: 8px 0 16px 0;
+}
+.form-grid .name-row > .label {
+    display: block;
+    font-size: 12px;
+    color: var(--text-secondary, #9aa);
+    margin-bottom: 6px;
+}
+/* Full-width name inputs — the Add-automation name box (.name-section > .name-input)
+   and the group editor name box (.name-row > .input) both sit OUTSIDE a .inputs flex
+   row, so the generic "inputs > input { width:100% }" rule never reached them and they
+   fell back to intrinsic width (the reported inconsistent/narrow box). Pin them full
+   width to line up with every other field. */
+.form-grid .name-section .name-input,
+.form-grid .name-row > .input {
+    width: 100%;
+    box-sizing: border-box;
+}
+.form-grid .name-section .row-label {
+    display: block;
+    font-size: 12px;
+    color: var(--text-secondary, #9aa);
+    margin-bottom: 6px;
+}
+
+/* ── RTL ──────────────────────────────────────────────────────────────────────
+   Mirror the horizontal sibling-margin shims that stand in for flex `gap`. `gap` is
+   direction-aware; a bare margin-left is not, so under <html dir="rtl"> (Arabic
+   ships — see RTL_LANGS in core.js) the icon/label space would sit on the wrong side.
+   Covers the shims added for the info/warning notes and the two nested editor rows;
+   the pre-existing shims above keep their current behaviour. */
+[dir="rtl"] .field-warning > * + *,
+[dir="rtl"] .field-help > * + *,
+[dir="rtl"] .condition-group-row > * + *,
+[dir="rtl"] .nested-action-row > * + *,
+[dir="rtl"] .automations-section-actions > * + * { margin-left: 0; margin-right: 8px; }
+/* Same reason, on the live-signal hint's label→value pair (a flex row, so RTL
+   reverses the order and a bare margin-right would land on the outer edge). */
+[dir="rtl"] .signal-hint-label { margin-right: 0; margin-left: 6px; }
+
+/* ===== BLOCK BUILDER (revamp) ===========================================================
+   Editor = colour-coded blocks WHEN → IF → WAIT → THEN (→ ELSE) holding step tiles; every
+   step carries an icon chip + its text, so hue is never the only signal. Hue goes on icon
+   chips, the 3px left bar, connectors and soft tints only — text stays on-surface(-variant).
+   Raw hex is allowed ONLY in this palette; everything below uses var(--auto-<key>[-soft]).
+   Chrome-58: sibling margins (no flex gap), no :is/:has/inset/logical props. */
+:root {
+    --auto-when: #5DDBB6;    --auto-when-soft: rgba(93, 219, 182, 0.14);
+    --auto-if: #F5C067;      --auto-if-soft: rgba(245, 192, 103, 0.14);
+    --auto-wait: #85CFFF;    --auto-wait-soft: rgba(133, 207, 255, 0.14);
+    --auto-then: #7EE08A;    --auto-then-soft: rgba(126, 224, 138, 0.14);
+    --auto-else: #FF9E80;    --auto-else-soft: rgba(255, 158, 128, 0.14);
+    --auto-loop: #C4A7FF;    --auto-loop-soft: rgba(196, 167, 255, 0.16);
+    --auto-var: #7FDDE8;     --auto-var-soft: rgba(127, 221, 232, 0.14);
+    --auto-group: #A5B4FC;   --auto-group-soft: rgba(165, 180, 252, 0.16);
+    --auto-vehicle: #7EE08A; --auto-vehicle-soft: rgba(126, 224, 138, 0.14);
+    --auto-climate: #6FD3F5; --auto-climate-soft: rgba(111, 211, 245, 0.14);
+    --auto-body: #A9C1D9;    --auto-body-soft: rgba(169, 193, 217, 0.16);
+    --auto-light: #F7D774;   --auto-light-soft: rgba(247, 215, 116, 0.14);
+    --auto-safety: #FFB37A;  --auto-safety-soft: rgba(255, 179, 122, 0.14);
+    --auto-drive: #B9E36A;   --auto-drive-soft: rgba(185, 227, 106, 0.14);
+    --auto-media: #FF9ECF;   --auto-media-soft: rgba(255, 158, 207, 0.14);
+    --auto-display: #8DB7FF; --auto-display-soft: rgba(141, 183, 255, 0.14);
+    --auto-system: var(--on-surface-variant); --auto-system-soft: var(--well-2);
+    --auto-surv: #FF8A8A;    --auto-surv-soft: rgba(255, 138, 138, 0.14);
+    --auto-adv: #C3B5D9;     --auto-adv-soft: rgba(195, 181, 217, 0.16);
+    --auto-sensor: #E0C9A6;  --auto-sensor-soft: rgba(224, 201, 166, 0.14);
+    --auto-other: var(--on-surface-variant); --auto-other-soft: var(--well-2);
+}
+:root[data-theme="light"] {
+    --auto-when: #007A62;    --auto-when-soft: rgba(0, 122, 98, 0.10);
+    --auto-if: #8C5A00;      --auto-if-soft: rgba(140, 90, 0, 0.10);
+    --auto-wait: #00658F;    --auto-wait-soft: rgba(0, 101, 143, 0.10);
+    --auto-then: #2E7D32;    --auto-then-soft: rgba(46, 125, 50, 0.10);
+    --auto-else: #B23C17;    --auto-else-soft: rgba(178, 60, 23, 0.10);
+    --auto-loop: #6A45C8;    --auto-loop-soft: rgba(106, 69, 200, 0.10);
+    --auto-var: #00737F;     --auto-var-soft: rgba(0, 115, 127, 0.10);
+    --auto-group: #4053B8;   --auto-group-soft: rgba(64, 83, 184, 0.10);
+    --auto-vehicle: #2E7D32; --auto-vehicle-soft: rgba(46, 125, 50, 0.10);
+    --auto-climate: #006B8F; --auto-climate-soft: rgba(0, 107, 143, 0.10);
+    --auto-body: #3E5A73;    --auto-body-soft: rgba(62, 90, 115, 0.10);
+    --auto-light: #7A6200;   --auto-light-soft: rgba(122, 98, 0, 0.10);
+    --auto-safety: #A04E00;  --auto-safety-soft: rgba(160, 78, 0, 0.10);
+    --auto-drive: #4F6E00;   --auto-drive-soft: rgba(79, 110, 0, 0.10);
+    --auto-media: #A62C6E;   --auto-media-soft: rgba(166, 44, 110, 0.10);
+    --auto-display: #2D5BB8; --auto-display-soft: rgba(45, 91, 184, 0.10);
+    --auto-surv: #B3261E;    --auto-surv-soft: rgba(179, 38, 30, 0.10);
+    --auto-adv: #5E4F78;     --auto-adv-soft: rgba(94, 79, 120, 0.10);
+    --auto-sensor: #6E5A3A;  --auto-sensor-soft: rgba(110, 90, 58, 0.10);
+}
+
+/* Step hue key → --step / --step-soft (editor rows and list recipe chips). */
+[data-step-cat="when"]    { --step: var(--auto-when);    --step-soft: var(--auto-when-soft); }
+[data-step-cat="if"]      { --step: var(--auto-if);      --step-soft: var(--auto-if-soft); }
+[data-step-cat="wait"]    { --step: var(--auto-wait);    --step-soft: var(--auto-wait-soft); }
+[data-step-cat="then"]    { --step: var(--auto-then);    --step-soft: var(--auto-then-soft); }
+[data-step-cat="else"]    { --step: var(--auto-else);    --step-soft: var(--auto-else-soft); }
+[data-step-cat="loop"]    { --step: var(--auto-loop);    --step-soft: var(--auto-loop-soft); }
+[data-step-cat="var"]     { --step: var(--auto-var);     --step-soft: var(--auto-var-soft); }
+[data-step-cat="group"]   { --step: var(--auto-group);   --step-soft: var(--auto-group-soft); }
+[data-step-cat="vehicle"] { --step: var(--auto-vehicle); --step-soft: var(--auto-vehicle-soft); }
+[data-step-cat="climate"] { --step: var(--auto-climate); --step-soft: var(--auto-climate-soft); }
+[data-step-cat="body"]    { --step: var(--auto-body);    --step-soft: var(--auto-body-soft); }
+[data-step-cat="light"]   { --step: var(--auto-light);   --step-soft: var(--auto-light-soft); }
+[data-step-cat="safety"]  { --step: var(--auto-safety);  --step-soft: var(--auto-safety-soft); }
+[data-step-cat="drive"]   { --step: var(--auto-drive);   --step-soft: var(--auto-drive-soft); }
+[data-step-cat="media"]   { --step: var(--auto-media);   --step-soft: var(--auto-media-soft); }
+[data-step-cat="display"] { --step: var(--auto-display); --step-soft: var(--auto-display-soft); }
+[data-step-cat="system"]  { --step: var(--auto-system);  --step-soft: var(--auto-system-soft); }
+[data-step-cat="surv"]    { --step: var(--auto-surv);    --step-soft: var(--auto-surv-soft); }
+[data-step-cat="adv"]     { --step: var(--auto-adv);     --step-soft: var(--auto-adv-soft); }
+[data-step-cat="sensor"]  { --step: var(--auto-sensor);  --step-soft: var(--auto-sensor-soft); }
+[data-step-cat="other"]   { --step: var(--auto-other);   --step-soft: var(--auto-other-soft); }
+
+/* ── Section blocks ── */
+.form-grid .section[data-section] {
+    --block: var(--auto-other);
+    --block-soft: var(--auto-other-soft);
+    position: relative;
+    margin: 0 0 24px;
+    padding: 14px 14px 16px;
+    border-bottom: none;
+    border-radius: var(--radius-lg);
+    background: var(--well);
+}
+.form-grid .section[data-section="triggers"]    { --block: var(--auto-when); --block-soft: var(--auto-when-soft); }
+.form-grid .section[data-section="conditions"]  { --block: var(--auto-if);   --block-soft: var(--auto-if-soft); }
+.form-grid .section[data-section="delay"]       { --block: var(--auto-wait); --block-soft: var(--auto-wait-soft); }
+.form-grid .section[data-section="actions"]     { --block: var(--auto-then); --block-soft: var(--auto-then-soft); }
+.form-grid .section[data-section="elseActions"] { --block: var(--auto-else); --block-soft: var(--auto-else-soft); }
+/* 2px connector in the block hue, from the previous block down to this block's chip
+   (14px padding + half the 40px chip − 1). */
+.form-grid .section[data-section] + .section[data-section]::before {
+    content: "";
+    position: absolute;
+    left: 33px;
+    top: -24px;
+    width: 2px;
+    height: 24px;
+    background: var(--block);
+}
+/* ELSE branches off THEN: indented, joined by an L-shaped connector. */
+.form-grid .section[data-section="actions"] + .section[data-section="elseActions"] { margin-left: 28px; }
+.form-grid .section[data-section="actions"] + .section[data-section="elseActions"]::before {
+    left: -15px;
+    width: 13px;
+    height: 56px;
+    background: none;
+    border-left: 2px solid var(--block);
+    border-bottom: 2px solid var(--block);
+    border-bottom-left-radius: 12px;
+}
+.form-grid .section-head {
+    display: flex;
+    align-items: center;
+    margin-bottom: 6px;
+}
+.form-grid .section-icon {
+    flex: 0 0 auto;
+    width: 40px;
+    height: 40px;
+    margin-right: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    background: var(--block-soft);
+    color: var(--block);
+}
+.form-grid .section-icon svg { width: 22px; height: 22px; display: block; }
+.form-grid .section-head-text { flex: 1 1 auto; min-width: 0; overflow-wrap: break-word; word-wrap: break-word; }
+.form-grid .section-head .label { font-size: var(--fs-title); font-weight: 600; color: var(--on-surface); }
+.form-grid .section-head .description {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--fs-label);
+    color: var(--on-surface-variant);
+}
+/* "And" between top-level rows: a small joiner pill on the block tint. */
+.form-grid .section[data-section] > .step-join {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    margin: 2px 0 2px 10px;
+    padding: 2px 10px;
+    border-radius: var(--radius-full);
+    background: var(--block-soft);
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--on-surface);
+}
+/* Delay value (the block's only control) sits on the well — lift it to the tile colour. */
+.form-grid .section[data-section] > .row:not([data-step-cat]) > .input { background-color: var(--tile); }
+
+/* ── Step tiles (top-level + nested + condition-group rows) ── */
+.form-grid .row[data-step-cat] {
+    position: relative;
+    align-items: flex-start;
+    margin: 8px 0;
+    padding: 8px 8px 6px 10px;
+    border-left: 3px solid var(--step, var(--auto-other));
+    border-radius: var(--radius-md);
+    background: var(--tile);
+}
+.form-grid .row > .step-icon {
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    margin: 5px 10px 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+    background: var(--step-soft, var(--auto-other-soft));
+    color: var(--step, var(--auto-other));
+}
+.form-grid .row > .step-icon svg { width: 20px; height: 20px; display: block; }
+/* Category tag: its own line above the step's fields; hidden until a type is picked. */
+.form-grid .row .inputs > .step-tag {
+    flex: 0 0 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin: 2px 5px 0;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--on-surface-variant);
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+}
+.form-grid .row .inputs > .step-tag:empty { display: none; }
+.form-grid .row[data-step-cat] > .delete-container { align-self: flex-start; margin-top: 5px; margin-bottom: 0; }
+.form-grid .row[data-step-cat] .icon-btn {
+    border-color: transparent;
+    border-radius: var(--radius-full);
+    background: var(--well);
+    color: var(--on-surface-variant);
+}
+.form-grid .row[data-step-cat] .icon-btn.danger { background: var(--danger-soft); color: var(--danger); }
+.form-grid .row[data-step-cat] > .icon-btn.danger { margin-top: 5px; }
+
+/* ── Nested control flow (If then/else, Loop body, action-group list) ──
+   The branch box inherits the parent step's --step: a soft tint + 2px connector dropping
+   from under the parent's icon chip (box pulled left: 41px field inset − 17px). */
+.form-grid .nested-actions {
+    margin: 8px 0 4px;
+    padding: 8px 8px 8px 12px;
+    border-left: 2px solid var(--step, var(--auto-group));
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    background: var(--step-soft, var(--auto-group-soft));
+}
+.form-grid .row .inputs > .nested-actions {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+    margin: 6px 5px 4px;
+}
+.form-grid .row[data-step-cat] > .inputs > .nested-actions { margin-left: -24px; }
+.form-grid .nested-actions-label {
+    display: flex;
+    align-items: center;
+    margin: 0 0 2px;
+    font-size: var(--fs-label);
+    font-weight: 600;
+    color: var(--on-surface-variant);
+}
+.form-grid .nested-actions-label .branch-icon {
+    flex: 0 0 auto;
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    margin-right: 6px;
+    color: var(--step, var(--auto-group));
+}
+.form-grid .nested-actions-label .branch-icon svg { width: 16px; height: 16px; display: block; }
+
+/* ── Condition groups: a parenthesised sub-block in the IF hue ── */
+.form-grid .condition-group.card {
+    position: relative;
+    margin: 8px 0 10px;
+    padding: 10px 10px 12px 12px;
+    border: none;
+    border-left: 2px solid var(--auto-if);
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    background: var(--auto-if-soft);
+    box-shadow: none;
+}
+
+/* ── "Add Row +" / "Add condition group +": dashed-outline tonal pills ── */
+.form-grid .add-button,
+.form-grid .add-group-button {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 40px;
+    margin-top: 8px;
+    padding: 8px 18px;
+    border: 1px dashed var(--block, var(--outline));
+    border-radius: var(--radius-full);
+    background: var(--block-soft, var(--well));
+    color: var(--on-surface);
+    font-weight: 600;
+}
+.form-grid .nested-actions > .add-button {
+    border-color: var(--step, var(--auto-group));
+    background: transparent;
+}
+.form-grid .condition-group > .add-button { border-color: var(--auto-if); background: transparent; }
+
+/* ── AND/OR: segmented pill driving the (visually hidden, still present) select ── */
+.form-grid .logic-toggle { position: relative; margin: 4px 0 6px; }
+.form-grid .logic-select.logic-select-native {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1px;
+    height: 1px;
+    min-width: 0;
+    max-width: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+    clip: rect(0 0 0 0);
+}
+.form-grid .logic-seg {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    padding: 3px;
+    border-radius: var(--radius-full);
+    background: var(--tile);
+}
+.form-grid .condition-group > .logic-seg { margin-bottom: 6px; }
+.form-grid .logic-seg > .logic-seg-btn {
+    min-width: 72px;
+    min-height: 40px;
+    padding: 6px 16px;
+    border-radius: var(--radius-full);
+    font-size: var(--fs-label);
+}
+
+/* ── Narrow screens: shallower ELSE indent ── */
+@media (max-width: 600px) {
+    .form-grid .section[data-section] { padding: 12px 12px 14px; }
+    .form-grid .section[data-section] + .section[data-section]::before { left: 31px; }
+    .form-grid .section[data-section="actions"] + .section[data-section="elseActions"] { margin-left: 16px; }
+    .form-grid .section[data-section="actions"] + .section[data-section="elseActions"]::before { left: -11px; width: 9px; height: 54px; }
+}
+
+/* ── Car (head unit): 56px targets, 40px chips, ≥15px text ── */
+:root[data-android-embed="1"] .form-grid .row > .step-icon { width: 40px; height: 40px; }
+:root[data-android-embed="1"] .form-grid .row > .step-icon svg { width: 22px; height: 22px; }
+:root[data-android-embed="1"] .form-grid .row[data-step-cat] > .inputs > .nested-actions { margin-left: -26px; }
+:root[data-android-embed="1"] .form-grid .row[data-step-cat] .icon-btn { width: 56px; height: 56px; }
+:root[data-android-embed="1"] .form-grid .add-button,
+:root[data-android-embed="1"] .form-grid .add-group-button,
+:root[data-android-embed="1"] .form-grid .logic-seg > .logic-seg-btn { min-height: 56px; font-size: 15px; }
+:root[data-android-embed="1"] .form-grid .row .inputs > .step-tag,
+:root[data-android-embed="1"] .form-grid .section[data-section] > .step-join,
+:root[data-android-embed="1"] .form-grid .nested-actions-label,
+:root[data-android-embed="1"] .form-grid .section-head .description { font-size: 15px; }
+
+/* ── RTL: mirror bars, chips, connectors and the branch pull ── */
+[dir="rtl"] .form-grid .section[data-section] + .section[data-section]::before { left: auto; right: 33px; }
+[dir="rtl"] .form-grid .section[data-section="actions"] + .section[data-section="elseActions"] { margin-left: 0; margin-right: 28px; }
+[dir="rtl"] .form-grid .section[data-section="actions"] + .section[data-section="elseActions"]::before {
+    left: auto;
+    right: -15px;
+    border-left: none;
+    border-right: 2px solid var(--block);
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 12px;
+}
+[dir="rtl"] .form-grid .section-icon { margin-right: 0; margin-left: 12px; }
+[dir="rtl"] .form-grid .section[data-section] > .step-join { margin: 2px 10px 2px 0; }
+[dir="rtl"] .form-grid .row[data-step-cat] {
+    padding: 8px 10px 6px 8px;
+    border-left: none;
+    border-right: 3px solid var(--step, var(--auto-other));
+}
+[dir="rtl"] .form-grid .row > .step-icon { margin: 5px 0 0 10px; }
+[dir="rtl"] .form-grid .row[data-step-cat] > .delete-container { margin-left: 0; margin-right: auto; }
+[dir="rtl"] .form-grid .nested-actions {
+    padding: 8px 12px 8px 8px;
+    border-left: none;
+    border-right: 2px solid var(--step, var(--auto-group));
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+[dir="rtl"] .form-grid .row[data-step-cat] > .inputs > .nested-actions { margin-left: 5px; margin-right: -24px; }
+[dir="rtl"] .form-grid .nested-actions-label .branch-icon { margin-right: 0; margin-left: 6px; }
+[dir="rtl"] .form-grid .condition-group.card {
+    padding: 10px 12px 12px 10px;
+    border-left: none;
+    border-right: 2px solid var(--auto-if);
+    border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+[dir="rtl"] .form-grid .logic-select.logic-select-native { left: auto; right: 0; }
+@media (max-width: 600px) {
+    [dir="rtl"] .form-grid .section[data-section] + .section[data-section]::before { left: auto; right: 31px; }
+    [dir="rtl"] .form-grid .section[data-section="actions"] + .section[data-section="elseActions"] { margin-left: 0; margin-right: 16px; }
+    [dir="rtl"] .form-grid .section[data-section="actions"] + .section[data-section="elseActions"]::before { left: auto; right: -11px; }
+}
+:root[data-android-embed="1"][dir="rtl"] .form-grid .row[data-step-cat] > .inputs > .nested-actions { margin-left: 5px; margin-right: -26px; }
+
+/* ===== LIST CARDS: recipe line (WHEN → IF → WAIT → THEN → ELSE chips) =====
+   buildAutomationText(…, { recipe: true }) wraps the same text pieces in chips, so the
+   card text is unchanged; the <br> separators stay in the DOM, the lines lay out as flex. */
+#automationList .info.recipe-info > br,
+#groupList .info.recipe-info > br { display: none; }
+#automationList .info .automation-name,
+#groupList .info .automation-name {
+    display: block;
+    font-size: var(--fs-title);
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--on-surface);
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+}
+#automationList .info .automation-stats,
+#groupList .info .automation-stats {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--fs-label);
+    color: var(--on-surface-variant);
+}
+#automationList .recipe-line,
+#groupList .recipe-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-top: 8px;
+    margin-bottom: -6px;   /* cancels the last row of chip margins */
+}
+#automationList .recipe-line:empty,
+#groupList .recipe-line:empty { display: none; }
+#automationList .recipe-line > *,
+#groupList .recipe-line > * { margin: 0 6px 6px 0; }
+#automationList .recipe-sec,
+#automationList .recipe-chip,
+#groupList .recipe-sec,
+#groupList .recipe-chip {
+    display: -webkit-inline-flex;
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    color: var(--on-surface);
+}
+#automationList .recipe-sec,
+#groupList .recipe-sec {
+    padding: 3px 10px 3px 6px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--step, var(--auto-other));
+    font-size: var(--fs-caption);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+#automationList .recipe-chip,
+#groupList .recipe-chip {
+    padding: 4px 10px 4px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--step-soft, var(--auto-other-soft));
+    font-size: var(--fs-label);
+    line-height: 1.35;
+}
+#automationList .recipe-sec > svg,
+#automationList .recipe-chip > svg,
+#groupList .recipe-sec > svg,
+#groupList .recipe-chip > svg {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    color: var(--step, var(--auto-other));
+}
+#automationList .recipe-text,
+#groupList .recipe-text {
+    min-width: 0;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+    word-break: break-word;
+}
+#automationList .recipe-join,
+#groupList .recipe-join {
+    font-size: var(--fs-caption);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--on-surface-variant);
+}
+
+/* Card actions (publish/export, run, duplicate, edit, delete) + mode select: tonal. */
+#automationList .actions .icon-btn,
+#groupList .actions .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-color: transparent;
+    border-radius: var(--radius-full);
+    background: var(--well);
+    color: var(--on-surface-variant);
+}
+#automationList .actions .icon-btn.danger,
+#groupList .actions .icon-btn.danger { background: var(--danger-soft); color: var(--danger); }
+#automationList .automation-mode-select {
+    min-height: 40px;
+    border-color: transparent;
+    border-radius: var(--radius-full);
+    background-color: var(--well);
+    color: var(--on-surface);
+    font-weight: 600;
+}
+@media (max-width: 773px) {
+    #automationList .actions,
+    #groupList .actions { max-width: 92px; }   /* two 40px columns (+6px margins) */
+}
+/* Phones: the recipe gets the full card width; actions move to their own row below it. */
+@media (max-width: 600px) {
+    #automationList .header,
+    #groupList .header { flex-wrap: wrap; align-items: flex-start; }
+    #automationList .header > .info,
+    #groupList .header > .info { flex: 1 1 100%; }
+    #automationList .header > .actions,
+    #groupList .header > .actions { max-width: none; margin: 8px 0 0 -6px; }
+}
+
+/* Car: 56px targets, ≥15px text, 18px chip icons. */
+:root[data-android-embed="1"] #automationList .actions .icon-btn,
+:root[data-android-embed="1"] #groupList .actions .icon-btn { width: 56px; height: 56px; }
+:root[data-android-embed="1"] #automationList .automation-mode-select { min-height: 56px; font-size: 15px; }
+:root[data-android-embed="1"] #automationList .recipe-sec,
+:root[data-android-embed="1"] #automationList .recipe-chip,
+:root[data-android-embed="1"] #automationList .recipe-join,
+:root[data-android-embed="1"] #automationList .info .automation-stats,
+:root[data-android-embed="1"] #groupList .recipe-sec,
+:root[data-android-embed="1"] #groupList .recipe-chip,
+:root[data-android-embed="1"] #groupList .recipe-join,
+:root[data-android-embed="1"] #groupList .info .automation-stats { font-size: 15px; }
+:root[data-android-embed="1"] #automationList .recipe-sec > svg,
+:root[data-android-embed="1"] #automationList .recipe-chip > svg,
+:root[data-android-embed="1"] #groupList .recipe-sec > svg,
+:root[data-android-embed="1"] #groupList .recipe-chip > svg { width: 18px; height: 18px; }
+@media (max-width: 773px) {
+    :root[data-android-embed="1"] #automationList .actions,
+    :root[data-android-embed="1"] #groupList .actions { max-width: 124px; }
+}
+
+/* RTL mirrors. */
+[dir="rtl"] #automationList .recipe-line > *,
+[dir="rtl"] #groupList .recipe-line > * { margin: 0 0 6px 6px; }
+[dir="rtl"] #automationList .recipe-sec,
+[dir="rtl"] #groupList .recipe-sec { padding: 3px 6px 3px 10px; }
+[dir="rtl"] #automationList .recipe-chip,
+[dir="rtl"] #groupList .recipe-chip { padding: 4px 6px 4px 10px; }
+[dir="rtl"] #automationList .recipe-sec > svg,
+[dir="rtl"] #automationList .recipe-chip > svg,
+[dir="rtl"] #groupList .recipe-sec > svg,
+[dir="rtl"] #groupList .recipe-chip > svg { margin-right: 0; margin-left: 6px; }
+@media (max-width: 600px) {
+    [dir="rtl"] #automationList .header > .actions,
+    [dir="rtl"] #groupList .header > .actions { margin: 8px 0 0 0; }   /* button margins already sit on the far side */
+}
+
+/* Keep the community publish button's primary signal (community-automations.css) as a
+   primary-tonal variant, and restore hover feedback the tonal rules above out-specify. */
+#automationList .actions .icon-btn.community-publish-btn { background: var(--primary-soft); color: var(--primary); }
+@media (hover: hover) {
+    .form-grid .row[data-step-cat] .icon-btn:hover,
+    #automationList .actions .icon-btn:hover,
+    #groupList .actions .icon-btn:hover { background: var(--well-2); color: var(--on-surface); }
+    .form-grid .row[data-step-cat] .icon-btn.danger:hover,
+    #automationList .actions .icon-btn.danger:hover,
+    #groupList .actions .icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+    #automationList .actions .icon-btn.community-publish-btn:hover { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
+}
+
+/* ===== RUN NOW FEEDBACK ===== */
+/* While the test request is out the card shows a sweeping bar and the button a spinner;
+   success pops a drawn check and a soft glow, failure shakes the button red. */
+#automationList .card,
+#groupList .card { position: relative; }
+#automationList .card::after,
+#groupList .card::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 24px;
+    right: 24px;
+    height: 3px;
+    border-radius: 0 0 3px 3px;
+    opacity: 0;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--primary), transparent) no-repeat;
+    background-size: 40% 100%;
+    transition: opacity 0.2s ease;
+}
+#automationList .card.is-running::after,
+#groupList .card.is-running::after { opacity: 1; animation: auto-run-sweep 1.1s ease-in-out infinite; }
+#automationList .card.is-done,
+#groupList .card.is-done { animation: auto-run-glow 0.9s ease-out; }
+#automationList .card.is-failed,
+#groupList .card.is-failed { animation: auto-run-glow-fail 0.9s ease-out; }
+#automationList .actions .icon-btn.run-btn,
+#groupList .actions .icon-btn.run-btn { transition: background-color 0.2s ease, color 0.2s ease; }
+#automationList .actions .icon-btn.run-btn.is-running,
+#groupList .actions .icon-btn.run-btn.is-running { background: var(--primary-soft); color: var(--primary); cursor: progress; opacity: 1; }
+#automationList .actions .icon-btn.run-btn.is-running svg,
+#groupList .actions .icon-btn.run-btn.is-running svg { animation: auto-run-spin 0.8s linear infinite; }
+#automationList .actions .icon-btn.run-btn.is-done,
+#groupList .actions .icon-btn.run-btn.is-done { background: var(--primary); color: var(--on-primary); animation: auto-run-pop 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+#automationList .actions .icon-btn.run-btn.is-failed,
+#groupList .actions .icon-btn.run-btn.is-failed { background: var(--danger-soft); color: var(--danger); animation: auto-run-shake 0.4s ease; }
+.run-btn .run-check { stroke-dasharray: 24; stroke-dashoffset: 24; animation: auto-run-draw 0.35s ease-out 0.05s forwards; }
+#automationList .card.is-done .recipe-sec,
+#automationList .card.is-done .recipe-chip,
+#groupList .card.is-done .recipe-sec,
+#groupList .card.is-done .recipe-chip { animation: auto-run-flow 0.5s ease-out both; animation-delay: calc(var(--run-i, 0) * 70ms); }
+@keyframes auto-run-flow {
+    0% { box-shadow: 0 0 0 0 transparent; transform: none; }
+    35% { box-shadow: 0 0 0 2px var(--step, var(--primary)); transform: translateY(-1px); }
+    100% { box-shadow: 0 0 0 0 transparent; transform: none; }
+}
+@keyframes auto-run-sweep { 0% { background-position: -67% 0; } 100% { background-position: 167% 0; } }
+@keyframes auto-run-spin { to { transform: rotate(360deg); } }
+@keyframes auto-run-draw { to { stroke-dashoffset: 0; } }
+@keyframes auto-run-pop { 0% { transform: scale(0.8); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes auto-run-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
+@keyframes auto-run-glow { 0% { box-shadow: 0 0 0 0 var(--primary-glow); } 100% { box-shadow: 0 0 0 14px transparent; } }
+@keyframes auto-run-glow-fail { 0% { box-shadow: 0 0 0 0 var(--danger-soft); } 100% { box-shadow: 0 0 0 14px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+    #automationList .card.is-running::after,
+    #groupList .card.is-running::after { animation: none; background-size: 100% 100%; }
+    #automationList .card.is-done,
+    #automationList .card.is-failed,
+    #automationList .actions .icon-btn.run-btn.is-done,
+    #automationList .actions .icon-btn.run-btn.is-failed,
+    #groupList .card.is-done,
+    #groupList .card.is-failed,
+    #groupList .actions .icon-btn.run-btn.is-done,
+    #groupList .actions .icon-btn.run-btn.is-failed { animation: none; }
+    #automationList .actions .icon-btn.run-btn.is-running svg,
+    #groupList .actions .icon-btn.run-btn.is-running svg { animation-duration: 2.4s; }
+    .run-btn .run-check { animation: none; stroke-dashoffset: 0; }
+    #automationList .card.is-done .recipe-sec,
+    #automationList .card.is-done .recipe-chip,
+    #groupList .card.is-done .recipe-sec,
+    #groupList .card.is-done .recipe-chip { animation: none; }
+}

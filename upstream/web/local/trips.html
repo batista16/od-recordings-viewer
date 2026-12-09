@@ -1,0 +1,2698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title data-i18n="app.trips_title">Trips - OverDrive</title>
+    <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="../shared/app-icon-dark.webp">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#00876C">
+    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
+    <!--
+      Bottom-tab manifest for Trips. Tabs apply to the LIST VIEW only;
+      the DETAIL VIEW (#tripDetailView) is a sequential drill-in and
+      ignores data-tab so its full content stays scrollable.
+        Trips    — date filters + trip list + empty state + load-more
+        Stats    — driver score / range / cost hero + Driving DNA + period summary
+        Settings — trip analytics switch, electricity rate, fuel, distance unit.
+                   Id stays 'storage' so a remembered tab still opens here.
+      Trip storage, Recover Missing Trips and BYD CDR cleanup live on storage.html.
+    -->
+    <script>
+        window.OT_TABS = [
+            { id: 'trips',   label: 'Trips',   i18n: 'trip.tab_trips',   svg: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>' },
+            { id: 'stats',   label: 'Stats',   i18n: 'trip.tab_stats',   svg: '<polygon points="12 2 22 8.5 19 20 5 20 2 8.5"/>' },
+            { id: 'storage', label: 'Settings', i18n: 'common.settings', svg: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>' }
+        ];
+    </script>
+    <script src="../shared/app-tabs.js?v=4"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/leaflet.css" />
+    <style>
+        /* ===== OLD WEBVIEW COMPAT (Chrome <88, Android 7.x) ===== */
+        /* No flex gap on Chrome 58: spacing on this page uses margins on
+           children, grids use grid-gap. */
+
+        /* ===== TRIPS PAGE v2 ===== */
+
+        /* Settings Card */
+        .settings-card {
+            background: var(--bg-surface);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-lg);
+            padding: 20px 24px;
+            margin-bottom: 24px;
+        }
+        .settings-card .setting-row:first-child { padding-top: 0; }
+        .settings-card .setting-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+        .storage-usage-bar {
+            height: 6px;
+            background: var(--bg-hover);
+            border-radius: 3px;
+            overflow: hidden;
+            margin: 8px 0 4px;
+        }
+        .storage-usage-fill {
+            height: 100%;
+            background: var(--brand-gradient);
+            border-radius: 3px;
+            transition: width 0.3s;
+        }
+        .storage-usage-text {
+            font-size: 12px;
+            color: var(--text-muted);
+            display: flex;
+            justify-content: space-between;
+        }
+
+        /* ===== STATS: hero tiles (mock .tile) ===== */
+        /* Intrinsic grid, one column on phones. The row is its own stacking
+           context so the score tile's ::before underlay paints above the page. */
+        .hero-row {
+            position: relative;
+            z-index: 0;
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            grid-gap: var(--card-gap);
+            margin-bottom: var(--card-gap);
+        }
+        @media (max-width: 599px) {
+            .hero-row { grid-template-columns: minmax(0, 1fr); }
+        }
+        .score-hero-card,
+        .range-hero-card,
+        .cost-hero-card,
+        .radar-card {
+            position: relative;
+            min-width: 0;
+            padding: 20px;
+            border: 0;
+            border-radius: var(--radius-tile);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+        }
+        .score-hero-card,
+        .range-hero-card,
+        .cost-hero-card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            text-align: center;
+        }
+        @media (max-width: 480px) {
+            .score-hero-card, .range-hero-card, .cost-hero-card, .radar-card { padding: 16px; }
+        }
+        /* trips.js tints the score card per tier with an inline background, so the
+           tile itself is painted by ::before underneath that tint. */
+        .score-hero-card {
+            background-color: transparent;
+            background-image: none;
+            box-shadow: none;
+        }
+        .score-hero-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            z-index: -1;
+            border-radius: inherit;
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+            pointer-events: none;
+        }
+        .score-circle {
+            position: relative;
+            width: 140px;
+            height: 140px;
+            margin-bottom: 12px;
+        }
+        .score-circle canvas { width: 100%; height: 100%; }
+        .score-circle-inner {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            line-height: 1;
+        }
+        /* Tier-coloured star (trips.js sets its colour); SVG, not a glyph. */
+        .score-star { display: block; width: 20px; height: 20px; margin-bottom: 4px; }
+        .score-star svg { display: block; width: 100%; height: 100%; }
+        .score-hero-number {
+            font-size: 34px;
+            font-weight: 700;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+        .score-max { font-size: var(--fs-label); color: var(--on-surface-variant); margin-top: 2px; }
+        .score-hero-label {
+            font-size: var(--fs-label);
+            font-weight: 600;
+            margin-top: 8px;
+            padding: 4px 14px;
+            border-radius: var(--radius-full);
+        }
+        .score-hero-label.excellent { color: var(--primary); background: var(--primary-soft); }
+        .score-hero-label.good { color: var(--tertiary); background: var(--tertiary-soft); }
+        .score-hero-label.average { color: var(--warning); background: var(--warning-soft); }
+        .score-hero-label.poor { color: var(--danger); background: var(--danger-soft); }
+        /* Light theme: amber text on its own tint is ~4.2:1, so small amber pills use on-surface text. */
+        :root[data-theme="light"] .score-hero-label.average,
+        :root[data-theme="light"] .score-tier-pill.active.t-average,
+        :root[data-theme="light"] .cost-formula-capsule { color: var(--on-surface); }
+
+        /* Score / range hover tooltips: raised surface inside the tile. */
+        .score-hero-tooltip,
+        .range-hero-tooltip {
+            position: absolute;
+            left: 12px;
+            right: 12px;
+            bottom: 12px;
+            z-index: 100;
+            padding: 16px 18px;
+            border: 0;
+            border-radius: var(--radius-md);
+            background: var(--tile-raised);
+            box-shadow: 0 0 0 1px var(--hairline), 0 12px 32px rgba(0, 0, 0, 0.32);
+            text-align: start;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity var(--duration-med) var(--easing-standard);
+        }
+        .score-hero-card:hover .score-hero-tooltip {
+            opacity: 1;
+        }
+        .score-hero-tooltip-title {
+            margin-bottom: 8px;
+            font-size: var(--fs-body);
+            font-weight: 600;
+            color: var(--on-surface);
+        }
+        .score-hero-tooltip-tier {
+            display: flex;
+            flex-wrap: wrap;
+            margin: 0 -6px 4px 0;
+        }
+        [dir="rtl"] .score-hero-tooltip-tier { margin: 0 0 4px -6px; }
+        /* Tier legend: inactive tiers neutral (readable, no dimming), the current tier
+           in its colour with a check, so the state is not colour-only. */
+        .score-tier-pill {
+            display: inline-flex;
+            align-items: center;
+            margin: 0 6px 6px 0;
+            padding: 3px 10px;
+            border-radius: var(--radius-full);
+            background: var(--well-2);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+        }
+        [dir="rtl"] .score-tier-pill { margin: 0 0 6px 6px; }
+        .score-tier-pill.active.t-excellent { background: var(--primary-soft); color: var(--primary); }
+        .score-tier-pill.active.t-good { background: var(--tertiary-soft); color: var(--tertiary); }
+        .score-tier-pill.active.t-average { background: var(--warning-soft); color: var(--warning); }
+        .score-tier-pill.active.t-poor { background: var(--danger-soft); color: var(--danger); }
+        .score-tier-pill.active::before {
+            content: "";
+            display: inline-block;
+            flex: 0 0 auto;
+            width: 8px;
+            height: 4px;
+            margin: 0 6px 3px 0;
+            border-bottom: 2px solid currentColor;
+            border-left: 2px solid currentColor;
+            -webkit-transform: rotate(-45deg);
+            transform: rotate(-45deg);
+        }
+        [dir="rtl"] .score-tier-pill.active::before { margin: 0 0 3px 6px; }
+        .score-hero-tooltip-desc {
+            margin-bottom: 8px;
+            font-size: var(--fs-caption);
+            line-height: 1.5;
+            color: var(--on-surface-variant);
+        }
+        .score-hero-tooltip-tip {
+            display: flex;
+            align-items: flex-start;
+            padding-top: 8px;
+            border-top: 1px solid var(--hairline);
+            font-size: var(--fs-caption);
+            line-height: 1.4;
+            color: var(--primary);
+        }
+
+        /* Range + cost tile heads match .card-title: icon chip, then the title. */
+        .range-hero-title,
+        .cost-hero-title {
+            display: flex;
+            align-items: center;
+            align-self: stretch;
+            min-width: 0;
+            margin-bottom: 16px;
+            font-size: var(--fs-title);
+            font-weight: 600;
+            color: var(--on-surface);
+            text-align: start;
+        }
+        .range-hero-title svg {
+            display: block;
+            flex-shrink: 0;
+            width: 40px;
+            height: 40px;
+            margin-right: 10px;
+            padding: 10px;
+            border-radius: 12px;
+            background: var(--well);
+            color: var(--on-surface-variant);
+        }
+        .cost-hero-emoji {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            width: 40px;
+            height: 40px;
+            margin-right: 10px;
+            border-radius: 12px;
+            background: var(--well);
+            color: var(--on-surface-variant);
+            line-height: 1;
+        }
+        .cost-hero-emoji svg { width: 20px; height: 20px; }
+        [dir="rtl"] .range-hero-title svg,
+        [dir="rtl"] .cost-hero-emoji { margin-right: 0; margin-left: 10px; }
+        .range-hero-title > span,
+        .cost-hero-title-text { min-width: 0; overflow-wrap: break-word; }
+        /* Glyph / currency above a gauge value (SVG, not emoji). */
+        .trip-gauge-icon { display: block; width: 20px; height: 20px; margin-bottom: 4px; color: var(--tertiary); }
+        .trip-gauge-symbol { margin-bottom: 4px; color: var(--on-surface-variant); font-size: 20px; font-weight: 600; line-height: 1; }
+        .trip-gauge-symbol--active { color: var(--warning); font-weight: 700; }
+        /* Gauge read-outs (range / cost): UI font, tabular figures. */
+        .trip-gauge-value {
+            font-size: 30px;
+            font-weight: 700;
+            line-height: 1;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+        .trip-gauge-value--sm { font-size: 24px; }
+        .trip-gauge-value--muted { color: var(--on-surface-variant); }
+        .trip-gauge-unit { margin-top: 2px; font-size: var(--fs-caption); color: var(--on-surface-variant); }
+        .trip-gauge-note { font-size: var(--fs-caption); color: var(--on-surface-variant); text-align: center; }
+        .cost-hint {
+            position: absolute;
+            left: -4px;
+            right: -4px;
+            bottom: -8px;
+            z-index: 10;
+            padding: 10px 12px;
+            border-radius: var(--radius-sm);
+            background: var(--tile-raised);
+            box-shadow: 0 0 0 1px var(--hairline), 0 8px 24px rgba(0, 0, 0, 0.28);
+            color: var(--on-surface);
+            font-size: var(--fs-caption);
+            line-height: 1.4;
+            text-align: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity var(--duration-med) var(--easing-standard);
+        }
+        .range-hero-main { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; justify-content: center; }
+        .range-hero-value {
+            font-variant-numeric: tabular-nums;
+            font-size: 40px;
+            font-weight: 700;
+            color: var(--text-primary);
+            line-height: 1;
+        }
+        .range-hero-unit { font-size: 18px; color: var(--text-muted); }
+        .range-hero-confidence { font-size: 13px; color: var(--text-muted); margin-bottom: 16px; }
+        .range-hero-comparison {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px;
+            background: var(--bg-elevated);
+            border-radius: var(--radius-sm);
+            width: 100%;
+        }
+        .range-hero-builtin-label { font-size: 12px; color: var(--text-muted); }
+        .range-hero-builtin-value {
+            font-variant-numeric: tabular-nums;
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--text-secondary);
+        }
+        .range-hero-delta {
+            font-size: 12px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: var(--radius-full);
+        }
+        .range-hero-delta.better { background: var(--primary-soft); color: var(--primary); }
+        .range-hero-delta.worse { background: var(--danger-soft); color: var(--danger); }
+        .range-hero-no-data {
+            text-align: center;
+            padding: 20px 10px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+        }
+        .range-hero-no-data svg { width: 32px; height: 32px; opacity: 0.5; margin-bottom: 8px; display: block; margin-left: auto; margin-right: auto; }
+
+        /* Range hero tooltip: shares the score tooltip rule above. */
+        .range-hero-card:hover .range-hero-tooltip {
+            opacity: 1;
+        }
+        .range-tooltip-title {
+            margin-bottom: 8px;
+            font-size: var(--fs-body);
+            font-weight: 600;
+            color: var(--on-surface);
+        }
+        .range-tooltip-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 0;
+            font-size: var(--fs-label);
+            border-bottom: 1px solid var(--hairline);
+        }
+        .range-tooltip-row:last-child { border-bottom: none; }
+        .range-tooltip-label { color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        .range-tooltip-value { font-weight: 600; color: var(--on-surface); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+        .range-tooltip-conditions {
+            margin-top: 10px;
+            padding-top: 8px;
+            border-top: 1px solid var(--hairline);
+        }
+        .range-tooltip-conditions-label {
+            margin-bottom: 6px;
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+        }
+        .range-tooltip-pills {
+            display: flex;
+            flex-wrap: wrap;
+            margin: 0 -6px 0 0;
+        }
+        [dir="rtl"] .range-tooltip-pills { margin: 0 0 0 -6px; }
+        .range-tooltip-pill {
+            margin: 0 6px 6px 0;
+            padding: 3px 8px;
+            border-radius: var(--radius-full);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+        }
+        [dir="rtl"] .range-tooltip-pill { margin: 0 0 6px 6px; }
+        .range-tooltip-samples {
+            font-size: var(--fs-caption);
+            line-height: 1.4;
+            color: var(--tertiary);
+        }
+        /* Range capsule label below circle */
+        .range-delta-capsule {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            margin-top: 8px;
+            padding: 4px 12px;
+            border-radius: var(--radius-full);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+        .range-delta-capsule.better { background: var(--primary-soft); color: var(--primary); }
+        .range-delta-capsule.worse { background: var(--danger-soft); color: var(--danger); }
+        .range-delta-capsule.neutral { background: var(--tertiary-soft); color: var(--tertiary); }
+        /* Range calibration: the card's entry row (under the hover tooltip, which passes taps through) and its sheet. */
+        .range-cal-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            margin-top: 8px;
+        }
+        .range-cal-row > * { margin: 3px 4px; }
+        .range-hero-card .range-cal-row:hover ~ .range-hero-tooltip { opacity: 0; }
+        .range-cal-chip {
+            padding: 4px 10px;
+            border-radius: var(--radius-full);
+            background: var(--primary-soft);
+            color: var(--primary);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+        }
+        .range-cal-btn {
+            display: inline-flex;
+            align-items: center;
+            min-height: 36px;
+            padding: 6px 14px;
+            border: 1px solid var(--hairline);
+            border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--on-surface);
+            font: inherit;
+            font-size: var(--fs-caption);
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .range-cal-btn:hover { background: var(--tile-raised); }
+        .range-cal-btn svg { width: 16px; height: 16px; margin-right: 6px; flex-shrink: 0; }
+        [dir="rtl"] .range-cal-btn svg { margin-right: 0; margin-left: 6px; }
+        .range-cal-card .range-cal-prompt {
+            margin: -8px 0 14px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+            line-height: 1.45;
+        }
+        .range-cal-card:focus { outline: none; }
+        .range-cal-readout { display: flex; align-items: baseline; justify-content: center; }
+        .range-cal-value {
+            font-size: 40px;
+            font-weight: 700;
+            line-height: 1.1;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+        .range-cal-unit { margin-left: 6px; font-size: 16px; color: var(--on-surface-variant); }
+        [dir="rtl"] .range-cal-unit { margin-left: 0; margin-right: 6px; }
+        .range-cal-rate {
+            margin-top: 2px;
+            text-align: center;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-variant-numeric: tabular-nums;
+        }
+        /* A number line reads left to right in every language. */
+        .range-cal-slider-wrap { margin: 14px 0 4px; direction: ltr; }
+        .range-cal-track { position: relative; }
+        .range-cal-slider { position: relative; z-index: 1; display: block; width: 100%; }
+        .range-cal-tick {
+            position: absolute;
+            z-index: 0;
+            top: 50%;
+            width: 2px;
+            height: 18px;
+            margin: -9px 0 0 -1px;
+            border-radius: 1px;
+            background: var(--on-surface-variant);
+            opacity: 0.7;
+            pointer-events: none;
+        }
+        .range-cal-ends {
+            display: flex;
+            justify-content: space-between;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-variant-numeric: tabular-nums;
+        }
+        .range-cal-trips,
+        .range-cal-note,
+        .range-cal-explain,
+        .range-cal-share {
+            margin: 8px 0 0;
+            font-size: var(--fs-caption);
+            line-height: 1.45;
+            color: var(--on-surface-variant);
+        }
+        .range-cal-trips { text-align: center; font-weight: 600; color: var(--on-surface); }
+        .range-cal-share { color: var(--primary); }
+        .range-cal-card .soh-modal-actions > .range-cal-remove { margin-right: auto; }
+        [dir="rtl"] .range-cal-card .soh-modal-actions > .range-cal-remove { margin-right: 4px; margin-left: auto; }
+        @media (max-width: 480px) {
+            .range-cal-card .soh-modal-actions > .range-cal-remove,
+            [dir="rtl"] .range-cal-card .soh-modal-actions > .range-cal-remove { margin: 4px 0; }
+        }
+        /* Cost formula capsule below circle */
+        .cost-formula-capsule {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            margin-top: 8px;
+            padding: 4px 12px;
+            border-radius: var(--radius-full);
+            background: var(--warning-soft);
+            color: var(--warning);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ===== DRIVING DNA - Full labels + Tooltips ===== */
+        .top-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            grid-gap: var(--card-gap);
+            margin-bottom: var(--card-gap);
+        }
+        .radar-card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .radar-card .card-title { margin-bottom: 16px; align-self: flex-start; }
+        .radar-canvas-wrap {
+            width: 100%;
+            max-width: 460px;
+            /* aspect-ratio: 1 — not supported on Chrome <88 (old Android WebView) */
+            position: relative;
+            padding: 8px;
+        }
+        /* Fallback for aspect-ratio: use padding-bottom trick */
+        .radar-canvas-wrap::before {
+            content: '';
+            display: block;
+            padding-bottom: 100%;
+        }
+        .radar-canvas-wrap > canvas {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            width: calc(100% - 16px);
+            height: calc(100% - 16px);
+        }
+
+        /* Radar tooltip */
+        .radar-tooltip {
+            position: absolute;
+            z-index: 9999;
+            min-width: 200px;
+            max-width: 260px;
+            padding: 12px 16px;
+            border-radius: var(--radius-md);
+            background: var(--tile-raised);
+            box-shadow: 0 0 0 1px var(--hairline), 0 12px 32px rgba(0, 0, 0, 0.32);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity var(--duration-fast) var(--easing-standard);
+        }
+        .radar-tooltip.visible { opacity: 1; }
+        .radar-tooltip-title {
+            margin-bottom: 4px;
+            font-size: var(--fs-label);
+            font-weight: 600;
+            color: var(--primary);
+        }
+        .radar-tooltip-score {
+            font-size: 20px;
+            font-weight: 700;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+        .radar-tooltip-desc {
+            margin-top: 6px;
+            font-size: var(--fs-caption);
+            line-height: 1.4;
+            color: var(--on-surface-variant);
+        }
+        .radar-tooltip-tip {
+            margin-top: 6px;
+            padding-top: 6px;
+            border-top: 1px solid var(--hairline);
+            font-size: var(--fs-caption);
+            line-height: 1.4;
+            color: var(--primary);
+        }
+
+        /* Period summary: standalone stat tiles in one wrapping row (mock .kpis,
+           same tile as the charging stats). The group title stays for screen
+           readers only; column-reverse keeps the value-then-label DOM order. */
+        .summary-card { position: relative; margin-bottom: 24px; }
+        .summary-card > .card-title {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            margin: -1px;
+            padding: 0;
+            overflow: hidden;
+            clip: rect(0, 0, 0, 0);
+            white-space: nowrap;
+            border: 0;
+        }
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+            grid-gap: 10px;
+            gap: 10px;
+        }
+        @media (max-width: 1023px) {
+            .summary-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        }
+        @media (max-width: 599px) {
+            .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        .summary-stat {
+            display: flex;
+            flex-direction: column-reverse;
+            justify-content: flex-end;
+            min-width: 0;
+            padding: 14px 16px;
+            border-radius: var(--radius-md);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+            text-align: start;
+        }
+        .summary-stat-value {
+            padding-top: 6px;
+            font-size: var(--fs-headline);
+            font-weight: 700;
+            line-height: 1.1;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+            overflow-wrap: break-word;
+        }
+        .summary-stat-label {
+            font-size: var(--fs-caption);
+            font-weight: 500;
+            line-height: 16px;
+            color: var(--on-surface-variant);
+            overflow-wrap: break-word;
+        }
+        @media (max-width: 599px) {
+            .summary-stat { padding: 12px 14px; }
+            .summary-stat-value { font-size: 20px; }
+        }
+
+        /* ===== PERIOD FILTER (mock .toolbar): day seg + Custom date chip, wrapping
+           row (negative-margin toolbar, no flex gap), the From → To row below. ===== */
+        body.trips-page {
+            --trip-sticky-top: calc(var(--page-header-h, 64px) + var(--tabs-h, 48px) + 8px);
+            --trip-sticky-top-shell: calc(var(--tabs-h, 48px) + 8px);
+            --trip-sticky-detail-top: calc(var(--tabs-h, 48px) + 12px);
+        }
+        /* Sticky needs no scrollport between the bars and the viewport: only .page-body
+           (styles.css) has one; body's overflow-x stays hidden (it goes to the viewport). */
+        body.trips-page .main-content > .page-body {
+            overflow: visible;
+        }
+        #tripListView > #tripFilters.trips-period-sticky {
+            position: -webkit-sticky;
+            position: sticky;
+            top: var(--trip-sticky-top);
+            z-index: 5;
+            margin-bottom: 4px;
+            padding: 4px 0 8px;
+            background: var(--page);
+        }
+        :root[data-app-shell="1"] #tripListView > #tripFilters.trips-period-sticky {
+            top: var(--trip-sticky-top-shell);
+        }
+        #tripListView > #tripFilters.trips-period-sticky .trip-period-row {
+            margin-bottom: 0;
+        }
+        #tripListView > #tripFilters.trips-period-sticky .trip-period-row > * {
+            margin-bottom: 0;
+        }
+        .trip-period-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            margin: 0 -8px 8px 0;
+        }
+        .trip-period-row > * { margin: 0 8px 8px 0; }
+        [dir="rtl"] .trip-period-row { margin: 0 0 8px -8px; }
+        [dir="rtl"] .trip-period-row > * { margin: 0 0 8px 8px; }
+        .calendar-toggle {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 0;
+            min-height: 48px;
+            padding: 0 16px 0 12px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: var(--well);
+            color: var(--on-surface);
+            font-size: var(--fs-label);
+            font-weight: 600;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .calendar-toggle { padding: 0 12px 0 16px; }
+        @media (hover: hover) {
+            .calendar-toggle:hover { background: var(--well-2); }
+        }
+        .calendar-toggle.has-date { background: var(--secondary-container); color: var(--on-secondary-container); }
+        .calendar-toggle svg { flex-shrink: 0; width: 18px; height: 18px; margin-right: 8px; color: var(--primary); }
+        [dir="rtl"] .calendar-toggle svg { margin-right: 0; margin-left: 8px; }
+        .clear-date-btn {
+            display: inline-flex;
+            margin-left: 4px;
+            padding: 2px;
+            border-radius: 50%;
+            background: var(--well-2);
+            cursor: pointer;
+        }
+        .filter-tabs {
+            display: inline-flex;
+            max-width: 100%;
+            padding: 3px;
+            border-radius: var(--radius-full);
+            background: var(--well);
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            vertical-align: middle;
+        }
+        .filter-tabs::-webkit-scrollbar { display: none; }
+        .filter-tabs > * + * { margin-left: 2px; }
+        [dir="rtl"] .filter-tabs > * + * { margin-left: 0; margin-right: 2px; }
+        .filter-tab {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+            min-height: 38px;
+            padding: 0 14px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+            font-weight: 600;
+            line-height: 1.2;
+            text-align: center;
+            white-space: nowrap;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        .filter-tab.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+        /* The base 2px outline sits outside the pill, so the rounded, scrolling well clipped it.
+           Draw the same ring inside instead; engines with :focus-visible still drop it after a tap. */
+        .filter-tab:focus { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
+        @supports selector(:focus-visible) {
+            .filter-tab:focus:not(:focus-visible) { box-shadow: none; }
+        }
+        /* Selected range carries a check like the shared segmented pills, so state is not colour-only. */
+        .filter-tab[data-days].active::before {
+            content: "";
+            display: inline-block;
+            flex: 0 0 auto;
+            width: 10px;
+            height: 5px;
+            margin: 0 8px 3px 0;
+            border-bottom: 2px solid currentColor;
+            border-left: 2px solid currentColor;
+            -webkit-transform: rotate(-45deg);
+            transform: rotate(-45deg);
+        }
+        [dir="rtl"] .filter-tab[data-days].active::before { margin: 0 0 3px 8px; }
+        /* Custom: its own date chip beside the seg (mock .date-chip); open = filled. */
+        #tripCustomTab { min-height: 44px; padding: 0 16px 0 12px; background: var(--well); color: var(--on-surface); }
+        #tripCustomTab svg { flex: 0 0 auto; width: 18px; height: 18px; margin-right: 8px; color: var(--primary); }
+        [dir="rtl"] #tripCustomTab { padding: 0 12px 0 16px; }
+        [dir="rtl"] #tripCustomTab svg { margin-right: 0; margin-left: 8px; }
+        #tripCustomTab.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+        #tripCustomTab.active svg { color: inherit; }
+        @media (hover: hover) {
+            .filter-tab:not(.active):hover { color: var(--on-surface); }
+            #tripCustomTab:not(.active):hover { background: var(--well-2); }
+        }
+        /* The chip matches the seg's outer height (button + 2 × 3px). */
+        @media (pointer: coarse) {
+            .filter-tab { min-height: 44px; }
+            #tripCustomTab { min-height: 50px; }
+        }
+        @media (max-width: 480px) {
+            /* Seg + Custom share one row on a 390px phone; narrower screens wrap. */
+            .filter-tabs .filter-tab { padding: 0 11px; }
+            .filter-tab[data-days].active::before { margin-right: 6px; }
+            [dir="rtl"] .filter-tab[data-days].active::before { margin-right: 0; margin-left: 6px; }
+            #tripCustomTab { padding: 0 14px 0 10px; }
+            [dir="rtl"] #tripCustomTab { padding: 0 10px 0 14px; }
+        }
+        :root[data-android-embed="1"] .filter-tab { min-height: 56px; padding: 0 22px; font-size: var(--fs-body); }
+        :root[data-android-embed="1"] #tripCustomTab { min-height: 62px; padding: 0 22px 0 18px; }
+        [dir="rtl"]:root[data-android-embed="1"] #tripCustomTab { padding: 0 18px 0 22px; }
+        :root[data-android-embed="1"] .calendar-toggle { min-height: 56px; font-size: var(--fs-body); }
+
+        /* Custom From → To range row, collapsed until "Custom" is tapped (height +
+           fade; display:none can't animate). Phones stack the dates over a full-width
+           Apply; wider screens put them on one line (as on Charging). */
+        .trip-range-row {
+            display: flex;
+            flex-direction: column;
+            max-height: 0;
+            margin-bottom: 0;
+            opacity: 0;
+            overflow: hidden;
+            transition: max-height var(--duration-long) var(--easing-standard), opacity var(--duration-med) var(--easing-standard), margin-bottom var(--duration-long) var(--easing-standard);
+        }
+        .trip-range-row.open { max-height: 200px; margin-bottom: 16px; opacity: 1; }
+        .trip-range-dates { display: flex; align-items: center; margin-bottom: 10px; }
+        .trip-range-dates .calendar-toggle { flex: 1 1 0; min-width: 0; }
+        .trip-range-dates .calendar-toggle span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .trip-range-arrow { flex: 0 0 auto; margin: 0 8px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        .trip-range-apply { width: 100%; min-height: 48px; padding: 0 24px; color: var(--on-primary); }
+        @media (min-width: 600px) {
+            .trip-range-row { flex-direction: row; align-items: center; }
+            .trip-range-dates { flex: 0 1 520px; min-width: 0; margin: 0 12px 0 0; }
+            [dir="rtl"] .trip-range-dates { margin: 0 0 0 12px; }
+            .trip-range-apply { flex: 0 0 auto; width: auto; }
+        }
+        :root[data-android-embed="1"] .trip-range-apply { min-height: 56px; font-size: var(--fs-body); }
+
+        /* Calendar popup: same sheet / dialog as the Charging picker. Explicit 48px
+           days (Chrome 58 has no aspect-ratio), 56px in the car. */
+        .calendar-popup {
+            position: fixed;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: var(--panel-overlay-bg-deep);
+            z-index: 1000;
+            display: none;
+            align-items: flex-end;
+            justify-content: center;
+            padding: 0;
+        }
+        @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+            .calendar-popup { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+        }
+        .calendar-popup.active { display: flex; }
+        .calendar-panel {
+            width: 100%;
+            max-height: 85vh;
+            padding: 20px;
+            overflow-y: auto;
+            border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+            background: var(--tile-raised);
+            box-shadow: var(--shadow-lg);
+        }
+        @media (min-width: 480px) {
+            .calendar-popup { align-items: center; padding: 20px; }
+            .calendar-panel { max-width: 340px; border-radius: var(--radius-xl); }
+        }
+        .calendar-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .calendar-title { color: var(--on-surface); font-size: var(--fs-title); font-weight: 600; }
+        .calendar-nav { display: flex; }
+        .calendar-nav button + button { margin-left: 8px; }
+        [dir="rtl"] .calendar-nav button + button { margin-left: 0; margin-right: 8px; }
+        .calendar-nav button {
+            width: 48px; height: 48px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: var(--radius-full);
+            color: var(--on-surface-variant);
+            background: var(--well);
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .calendar-nav button svg { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        .calendar-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            grid-gap: 4px;
+            gap: 4px;
+            margin-top: 16px;
+        }
+        .calendar-weekday {
+            padding: 8px 0;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+            text-align: center;
+        }
+        .calendar-day {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 48px;
+            min-height: 48px;
+            border-radius: var(--radius-sm);
+            color: var(--on-surface);
+            font-size: var(--fs-label);
+            font-weight: 500;
+            font-variant-numeric: tabular-nums;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+        }
+        @media (hover: hover) {
+            .calendar-nav button:hover { background: var(--well-2); color: var(--on-surface); }
+            .calendar-day:hover { background: var(--well); }
+        }
+        .calendar-day:active { background: var(--well-2); }
+        .calendar-day.other-month { color: var(--on-surface-variant); opacity: 0.5; }
+        .calendar-day.today { background: var(--well); color: var(--on-surface); font-weight: 700; }
+        .calendar-day.selected { background: var(--primary); color: var(--on-primary); font-weight: 700; }
+        .calendar-day.in-range { background: var(--primary-soft); color: var(--on-surface); }
+        .calendar-day.disabled { color: var(--on-surface-variant); opacity: 0.3; cursor: not-allowed; pointer-events: none; }
+        .calendar-day.has-trips::after {
+            content: '';
+            position: absolute;
+            bottom: 5px;
+            width: 4px; height: 4px;
+            border-radius: 50%;
+            background: var(--primary);
+        }
+        .calendar-day.selected.has-trips::after { background: currentColor; }
+        .calendar-close {
+            width: 100%;
+            min-height: 48px;
+            margin-top: 12px;
+            padding: 10px;
+            border-radius: var(--radius-full);
+            background: var(--well);
+            color: var(--on-surface);
+            font-size: var(--fs-label);
+            font-weight: 600;
+            text-align: center;
+            cursor: pointer;
+        }
+        @media (hover: hover) {
+            .calendar-close:hover { background: var(--well-2); }
+        }
+        :root[data-android-embed="1"] .calendar-nav button { width: 56px; height: 56px; }
+        :root[data-android-embed="1"] .calendar-day { height: 56px; min-height: 56px; }
+        :root[data-android-embed="1"] .calendar-close { min-height: 56px; font-size: var(--fs-body); }
+
+        /* ===== MOBILE OPTIMIZATIONS ===== */
+        @media (max-width: 768px) {
+            /* Compact detail summary */
+            .detail-summary { padding: 14px 16px; }
+
+            /* Compact timeline slider */
+            .timeline-slider-card { padding: 12px 14px; }
+            .timeline-slider-header { flex-direction: column; gap: 8px; }
+            .timeline-slider-info { gap: 10px; }
+
+            /* Smaller map */
+            #tripMap { height: 240px; }
+
+            /* Compact chart cards */
+            .chart-card { padding: 14px; }
+            .chart-canvas-wrap { height: 160px; }
+
+            /* Compact scores */
+            .scores-card { padding: 14px 16px; }
+            .score-row { padding: 10px 0; }
+        }
+
+        /* Touch scrolling — allow horizontal scrub on charts, vertical scroll on page */
+        #tripMap,
+        .leaflet-container {
+            touch-action: manipulation !important;
+        }
+        .chart-canvas-wrap canvas {
+            touch-action: pan-y;
+            cursor: crosshair;
+        }
+        #timelineSlider {
+            touch-action: pan-x !important;
+        }
+        /* Cost hint on hover */
+        #costNoRate:hover .cost-hint { opacity: 1 !important; }
+
+        /* ===== TRIP LIST (same row family as the Charging sessions) =====
+           trips.js appends day heads and .trip-card rows flat into #tripList. Row:
+           [score + time / distance] [labelled metric cells] [chevron + delete], the
+           parked-after strip as a footer. Chrome 58 has no flex gap: margins only. */
+        #tripList { display: block; }
+        .day-header {
+            margin: 24px 4px 8px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+            font-weight: 700;
+            line-height: 1.3;
+            overflow-wrap: break-word;
+        }
+        #tripListSkeleton + .day-header,
+        #tripList > .day-header:first-child { margin-top: 2px; }
+        .trip-card + .trip-card { margin-top: 10px; }
+        /* Stacked by default (Charging phone row): the leading block over the metric
+           cells, chevron column on the end; side by side from ~970px of content. */
+        .trip-card {
+            position: relative;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 44px;
+            grid-template-areas:
+                "primary actions"
+                "metrics actions"
+                "foot    foot";
+            grid-column-gap: 12px;
+            column-gap: 12px;
+            align-items: center;
+            min-width: 0;
+            padding: 16px 8px 16px 16px;
+            overflow: hidden;
+            border-radius: var(--radius-lg);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-transition: -webkit-transform var(--duration-fast) var(--easing-standard);
+            transition: transform var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .trip-card { padding: 16px 16px 16px 8px; }
+        .trip-card:active { -webkit-transform: scale(0.99); transform: scale(0.99); }
+        @media (hover: hover) {
+            .trip-card:hover { background-image: linear-gradient(var(--state-hover), var(--state-hover)), linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px); }
+        }
+        /* Leading block: score badge, then the open button (start time + distance). */
+        .trip-card-top { grid-area: primary; display: flex; align-items: center; min-width: 0; }
+        .trip-card-top > .trip-score-badge { margin-right: 14px; }
+        [dir="rtl"] .trip-card-top > .trip-score-badge { margin-right: 0; margin-left: 14px; }
+        .trip-open {
+            display: block;
+            flex: 1 1 auto;
+            min-width: 0;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: none;
+            color: inherit;
+            font: inherit;
+            text-align: start;
+            cursor: pointer;
+        }
+        /* Keyboard focus rings the whole row (the ring is drawn by the button). */
+        .trip-open::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            border-radius: var(--radius-lg);
+            pointer-events: none;
+        }
+        .trip-open:focus { outline: none; }
+        .trip-open:focus::after { box-shadow: inset 0 0 0 2px var(--primary); }
+        @supports selector(:focus-visible) {
+            .trip-open:focus:not(:focus-visible)::after { box-shadow: none; }
+        }
+        .trip-head-line { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+        .trip-time {
+            color: var(--on-surface);
+            font-size: var(--fs-body);
+            font-weight: 700;
+            line-height: 1.3;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .trip-head-line > .trip-recovered-tag { margin: 2px 0 2px 8px; }
+        [dir="rtl"] .trip-head-line > .trip-recovered-tag { margin: 2px 8px 2px 0; }
+        .trip-dist {
+            display: block;
+            margin-top: 2px;
+            color: var(--on-surface);
+            font-size: var(--fs-headline);
+            font-weight: 700;
+            line-height: 1.15;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        /* Score: tier colour plus the number (20px bold is large text, so the amber tier
+           keeps 3:1 on its tint in the light theme). */
+        .trip-score-badge {
+            display: flex;
+            flex: 0 0 auto;
+            align-items: center;
+            justify-content: center;
+            width: 48px;
+            height: 48px;
+            border-radius: 16px;
+            background: var(--primary-soft);
+            color: var(--primary);
+            font-size: 20px;
+            font-weight: 700;
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+        }
+        .trip-score-badge.mid { background: var(--warning-soft); color: var(--warning); }
+        .trip-score-badge.low { background: var(--danger-soft); color: var(--danger); }
+        /* No score (recovered / partial): neutral glyph + a tag beside the time. */
+        .trip-score-badge.recovered { background: var(--well-2); color: var(--on-surface-variant); }
+        .trip-score-badge.recovered svg { width: 18px; height: 18px; }
+        .trip-recovered-tag {
+            display: inline-flex;
+            align-items: center;
+            max-width: 100%;
+            min-height: 22px;
+            padding: 0 8px;
+            border-radius: var(--radius-sm);
+            background: var(--well-2);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-weight: 700;
+            line-height: 1.3;
+            overflow-wrap: break-word;
+        }
+        /* Detail-view banner explaining recovered-trip gaps. */
+        .recovered-banner {
+            display: flex;
+            align-items: flex-start;
+            margin: 0 0 var(--card-gap);
+            padding: 14px 16px;
+            border-radius: var(--radius-md);
+            background: var(--well);
+            color: var(--on-surface);
+            font-size: var(--fs-label);
+            line-height: 1.5;
+        }
+        .recovered-banner svg {
+            flex-shrink: 0;
+            width: 18px;
+            height: 18px;
+            margin: 1px 10px 0 0;
+            color: var(--on-surface-variant);
+        }
+        [dir="rtl"] .recovered-banner svg { margin: 1px 0 0 10px; }
+        /* Metric cells (Charging .session-metric): icon, value, label; values wrap. */
+        .trip-capsules {
+            grid-area: metrics;
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            grid-column-gap: 16px;
+            grid-row-gap: 12px;
+            column-gap: 16px;
+            row-gap: 12px;
+            min-width: 0;
+            margin-top: 14px;
+        }
+        .trip-capsule { display: flex; align-items: center; min-width: 0; }
+        .trip-capsule > svg { flex: 0 0 auto; width: 16px; height: 16px; margin-right: 10px; color: var(--on-surface-variant); }
+        [dir="rtl"] .trip-capsule > svg { margin-right: 0; margin-left: 10px; }
+        .trip-metric-copy { flex: 1 1 auto; min-width: 0; }
+        .trip-metric-value {
+            display: block;
+            color: var(--on-surface);
+            font-size: var(--fs-body);
+            font-weight: 600;
+            line-height: 1.3;
+            overflow-wrap: break-word;
+            font-variant-numeric: tabular-nums;
+        }
+        .trip-metric-label {
+            display: block;
+            margin-top: 2px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            line-height: 1.3;
+            overflow-wrap: break-word;
+        }
+        /* Inline-block so a long from → to pair wraps after the arrow, not mid-reading. */
+        .trip-capsule .rtl-flip-arrow { display: inline-block; margin: 0 4px; }
+        /* PHEV cost split: its own caption line under the total. */
+        .trip-cost-split {
+            display: block;
+            margin-top: 2px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-weight: 500;
+        }
+        .trip-leg-icon {
+            flex-shrink: 0;
+            width: 14px;
+            height: 14px;
+            margin: 0;
+            vertical-align: -2px;
+            color: inherit;
+        }
+        /* Chevron + delete column (Charging .session-actions). */
+        .trip-card-actions {
+            grid-area: actions;
+            align-self: stretch;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .trip-chevron { flex: 0 0 auto; width: 20px; height: 20px; color: var(--on-surface-variant); }
+        [dir="rtl"] .trip-chevron { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        /* Delete: revealed on hover / focus where hover exists, always shown on touch. */
+        .trip-delete-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 40px;
+            height: 40px;
+            margin-top: 4px;
+            padding: 0;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--on-surface-variant);
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity var(--duration-fast) var(--easing-standard), background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        .trip-card:hover .trip-delete-btn,
+        .trip-delete-btn:focus { opacity: 1; }
+        @media (hover: hover) {
+            .trip-delete-btn:hover { background: var(--danger-soft); color: var(--danger); }
+        }
+        .trip-delete-btn svg { width: 18px; height: 18px; }
+        @media (hover: none) {
+            .trip-delete-btn { opacity: .7; }
+        }
+        @media (pointer: coarse) {
+            .trip-delete-btn { width: 44px; height: 44px; }
+        }
+        /* Parking Intelligence footer: where the car then sat, linking to the session. */
+        .trip-park-gap {
+            grid-area: foot;
+            display: flex;
+            align-items: center;
+            min-width: 0;
+            min-height: 40px;
+            margin-top: 12px;
+            padding: 8px 12px;
+            border-radius: var(--radius-md);
+            background: var(--well);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            line-height: 1.35;
+            text-decoration: none;
+        }
+        .trip-park-gap > svg { flex: 0 0 auto; width: 16px; height: 16px; margin-right: 8px; color: var(--primary); }
+        [dir="rtl"] .trip-park-gap > svg { margin-right: 0; margin-left: 8px; }
+        .trip-park-gap span { min-width: 0; overflow-wrap: break-word; }
+        .trip-park-gap b { color: var(--primary); font-weight: 600; }
+        @media (hover: hover) {
+            .trip-park-gap:hover { color: var(--on-surface); }
+        }
+        @media (pointer: coarse) {
+            .trip-park-gap { min-height: 44px; }
+        }
+        /* Side by side (Charging desktop row): [leading block] [metrics] [chevron]. */
+        @media (min-width: 1280px) {
+            .trip-card {
+                grid-template-columns: minmax(176px, 232px) minmax(0, 1fr) 44px;
+                grid-template-areas:
+                    "primary metrics actions"
+                    "foot    foot    actions";
+                grid-column-gap: 20px;
+                column-gap: 20px;
+                min-height: 96px;
+                padding: 14px 8px 14px 18px;
+            }
+            [dir="rtl"] .trip-card { padding: 14px 18px 14px 8px; }
+            .trip-capsules { margin-top: 0; }
+        }
+        @media (max-width: 599px) {
+            .trip-capsules { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-column-gap: 12px; column-gap: 12px; }
+        }
+        @media (max-width: 480px) {
+            .trip-card { grid-column-gap: 10px; column-gap: 10px; padding: 14px 6px 14px 14px; }
+            [dir="rtl"] .trip-card { padding: 14px 14px 14px 6px; }
+            .trip-capsule > svg { margin-right: 8px; }
+            [dir="rtl"] .trip-capsule > svg { margin-right: 0; margin-left: 8px; }
+            .trip-metric-value { font-size: var(--fs-label); }
+        }
+        /* Car: 56px targets, larger captions (as the Charging rows); no sidebar, so the
+           side-by-side row starts at 1024px. */
+        :root[data-android-embed="1"] .trip-card { grid-template-columns: minmax(0, 1fr) 56px; }
+        @media (min-width: 1024px) {
+            :root[data-android-embed="1"] .trip-card {
+                grid-template-columns: minmax(196px, 248px) minmax(0, 1fr) 56px;
+                grid-template-areas:
+                    "primary metrics actions"
+                    "foot    foot    actions";
+                grid-column-gap: 20px;
+                column-gap: 20px;
+                min-height: 112px;
+                padding: 14px 8px 14px 18px;
+            }
+            [dir="rtl"]:root[data-android-embed="1"] .trip-card { padding: 14px 18px 14px 8px; }
+            :root[data-android-embed="1"] .trip-capsules { margin-top: 0; }
+        }
+        :root[data-android-embed="1"] .trip-score-badge { width: 56px; height: 56px; border-radius: 18px; font-size: 22px; }
+        :root[data-android-embed="1"] .trip-metric-label,
+        :root[data-android-embed="1"] .trip-cost-split,
+        :root[data-android-embed="1"] .trip-recovered-tag,
+        :root[data-android-embed="1"] .trip-park-gap { font-size: var(--fs-label); }
+        :root[data-android-embed="1"] .day-header { font-size: var(--fs-body); }
+        :root[data-android-embed="1"] .trip-delete-btn { width: 56px; height: 56px; }
+        :root[data-android-embed="1"] .trip-park-gap { min-height: 56px; }
+        @media (prefers-reduced-motion: reduce) {
+            .trip-card, .trip-delete-btn, .trip-range-row, .filter-tab, .calendar-day { transition: none; }
+            .trip-card:active { -webkit-transform: none; transform: none; }
+        }
+
+        /* ===== TRIP DETAIL ===== */
+        .trip-detail { display: none; }
+        .trip-detail.active { display: block; }
+        .trip-list-view.hidden { display: none; }
+
+        .detail-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            position: -webkit-sticky;
+            position: sticky;
+            top: var(--trip-sticky-top);
+            z-index: 5;
+            margin-bottom: var(--card-gap);
+            padding: 6px 0 10px;
+            background: var(--page);
+        }
+        body.trip-detail-open .detail-header,
+        :root[data-app-shell="1"] .trip-detail.active .detail-header {
+            top: var(--trip-sticky-detail-top);
+        }
+        .detail-back-btn {
+            display: flex;
+            align-items: center;
+            min-height: 44px;
+            padding: 0 16px 0 12px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: var(--well);
+            color: var(--on-surface);
+            font-size: var(--fs-label);
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .detail-back-btn { padding: 0 12px 0 16px; }
+        @media (hover: hover) {
+            .detail-back-btn:hover { background: var(--well-2); }
+        }
+        .detail-back-btn svg { flex-shrink: 0; width: 18px; height: 18px; margin-right: 8px; }
+        [dir="rtl"] .detail-back-btn svg { margin-right: 0; margin-left: 8px; }
+        [dir="rtl"] .detail-header > .detail-back-btn:first-child svg { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        :root[data-android-embed="1"] .detail-back-btn { min-height: 56px; font-size: var(--fs-body); }
+        /* Previous / next trip, in the list's order; Export stays at the end. */
+        .detail-pager { display: flex; margin-left: auto; margin-right: 8px; }
+        [dir="rtl"] .detail-pager { margin-left: 8px; margin-right: auto; }
+        .detail-pager > * + * { margin-left: 8px; }
+        [dir="rtl"] .detail-pager > * + * { margin-left: 0; margin-right: 8px; }
+        .detail-pager-next svg { margin-right: 0; margin-left: 8px; }
+        [dir="rtl"] .detail-pager-next svg { margin-left: 0; margin-right: 8px; }
+        [dir="rtl"] .detail-pager-btn svg { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        .detail-back-btn:disabled { opacity: 0.38; cursor: default; }
+        @media (hover: hover) {
+            .detail-back-btn:disabled:hover { background: var(--well); }
+        }
+
+        /* Detail sections read as mock tiles. */
+        .detail-summary,
+        .map-card,
+        .timeline-slider-card,
+        .scores-card,
+        .chart-card,
+        .micro-moments-card,
+        .route-comparison-card {
+            margin-bottom: var(--card-gap);
+            border: 0;
+            border-radius: var(--radius-tile);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+        }
+        .detail-summary { padding: 20px; }
+        /* Stat tiles (mock .stat-grid): label above value, tabular figures. */
+        .detail-summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+            grid-gap: 8px;
+            margin-top: 14px;
+        }
+        @media (max-width: 599px) {
+            .detail-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        .detail-stat {
+            display: flex;
+            flex-direction: column-reverse;
+            justify-content: flex-end;
+            min-width: 0;
+            padding: 12px 14px;
+            border-radius: var(--radius-md);
+            background: var(--well);
+            text-align: start;
+        }
+        .detail-stat-value {
+            margin-top: 4px;
+            font-size: var(--fs-title);
+            font-weight: 700;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+            overflow-wrap: break-word;
+        }
+        .detail-stat-label { font-size: var(--fs-caption); color: var(--on-surface-variant); overflow-wrap: break-word; }
+
+        /* ===== MAP with route + interactive marker ===== */
+        .map-card { overflow: hidden; }
+        .map-card .card-title { padding: 16px 20px 0; margin-bottom: 12px; }
+        #tripMap {
+            width: 100%;
+            height: 320px;
+            background: var(--well);
+        }
+        /* Speed legend on map */
+        .map-speed-legend {
+            display: flex;
+            flex-wrap: wrap;
+            padding: 12px 20px 8px;
+            border-top: 1px solid var(--hairline);
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+        }
+        .map-speed-legend > span { display: flex; align-items: center; margin: 0 16px 4px 0; }
+        [dir="rtl"] .map-speed-legend > span { margin: 0 0 4px 16px; }
+        .map-speed-legend .legend-dot { margin-right: 6px; }
+        [dir="rtl"] .map-speed-legend .legend-dot { margin-right: 0; margin-left: 6px; }
+        .legend-dot {
+            flex-shrink: 0;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+
+        /* ===== TIMELINE SLIDER ===== */
+        .timeline-slider-card { padding: 16px 20px; }
+        .timeline-slider-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+        }
+        .timeline-slider-info {
+            display: flex;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+        .timeline-slider-stat {
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+        }
+        .timeline-slider-stat .tval {
+            font-weight: 600;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+        .timeline-slider-wrap {
+            position: relative;
+            padding: 0 4px;
+        }
+        #timelineSlider {
+            width: 100%;
+            height: 44px;
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            outline: none;
+        }
+        #timelineSlider::-webkit-slider-runnable-track {
+            height: 6px;
+            background: var(--well-2);
+            border-radius: var(--radius-full);
+        }
+        #timelineSlider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            margin-top: -7px;
+            background: var(--primary);
+            border-radius: 50%;
+            cursor: pointer;
+            box-shadow: 0 0 0 4px var(--primary-soft);
+            transition: box-shadow 0.2s;
+        }
+        #timelineSlider::-webkit-slider-thumb:hover {
+            box-shadow: 0 0 0 6px var(--primary-soft);
+        }
+        #timelineSlider::-moz-range-track {
+            height: 6px;
+            background: var(--well-2);
+            border: 0;
+            border-radius: var(--radius-full);
+        }
+        #timelineSlider::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            background: var(--primary);
+            border: 0;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        :root[data-android-embed="1"] #timelineSlider { height: 56px; }
+        .timeline-slider-labels {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 4px;
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ===== SCORE BREAKDOWN v2 - with descriptions ===== */
+        .scores-card { padding: 20px; }
+        .score-row {
+            margin: 0 -8px;
+            padding: 14px 8px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+        }
+        @media (hover: hover) {
+            .score-row:hover { background: var(--well); }
+        }
+        .score-row + .score-row { border-top: 1px solid var(--hairline); }
+        .score-row-top {
+            display: flex;
+            align-items: center;
+        }
+        .score-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            width: 36px;
+            height: 36px;
+            margin-right: 12px;
+            border-radius: var(--radius-sm);
+            background: var(--well);
+            color: var(--on-surface-variant);
+        }
+        .score-icon svg { width: 18px; height: 18px; }
+        [dir="rtl"] .score-icon { margin-right: 0; margin-left: 12px; }
+        .score-label {
+            flex: 1;
+            min-width: 0;
+            font-size: var(--fs-label);
+            font-weight: 600;
+            color: var(--on-surface);
+            overflow-wrap: break-word;
+        }
+        .score-bar-track {
+            flex: 1;
+            height: 6px;
+            margin: 0 12px;
+            border-radius: 3px;
+            background: var(--well-2);
+            overflow: hidden;
+        }
+        .score-bar-fill {
+            height: 100%;
+            border-radius: 3px;
+            background: var(--primary);
+            transition: width 0.4s ease;
+        }
+        .score-bar-fill.low { background: var(--danger); }
+        .score-bar-fill.mid { background: var(--warning); }
+        .score-number {
+            width: 36px;
+            font-size: var(--fs-body);
+            font-weight: 700;
+            color: var(--on-surface);
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+        [dir="rtl"] .score-number { text-align: left; }
+        /* Expandable description */
+        .score-detail {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.3s ease, padding 0.3s ease;
+            padding: 0 48px;
+        }
+        .score-row.expanded .score-detail {
+            max-height: 160px;
+            padding: 8px 48px 0;
+        }
+        .score-detail-text {
+            font-size: var(--fs-label);
+            line-height: 1.5;
+            color: var(--on-surface-variant);
+        }
+        .score-detail-tip {
+            margin-top: 4px;
+            font-size: var(--fs-caption);
+            color: var(--primary);
+        }
+        .score-detail-tip,
+        .cost-hint { display: flex; align-items: flex-start; }
+        .tip-ico { width: 14px; height: 14px; flex-shrink: 0; margin: 1px 6px 0 0; }
+        [dir="rtl"] .tip-ico { margin: 1px 0 0 6px; }
+        .scores-coach-hint { display: inline-flex; align-items: center; font-size: var(--fs-caption); font-weight: 500; color: var(--on-surface-variant); }
+        .scores-coach-hint .tip-ico { margin-top: 0; color: var(--primary); }
+
+        /* Gradient profile pill under the detail summary. */
+        .grad-pill-row { margin-top: 8px; text-align: center; }
+        .grad-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 4px 12px;
+            border-radius: var(--radius-full);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+            background: var(--primary-soft);
+            color: var(--primary);
+        }
+        .grad-pill svg { width: 14px; height: 14px; margin-right: 6px; }
+        [dir="rtl"] .grad-pill svg { margin-right: 0; margin-left: 6px; }
+        .grad-pill.is-hilly { background: var(--warning-soft); color: var(--warning); }
+        .grad-pill.is-climb { background: var(--danger-soft); color: var(--danger); }
+        .grad-pill.is-descent { background: var(--tertiary-soft); color: var(--tertiary); }
+
+        /* ===== CHART CARDS ===== */
+        .chart-card { padding: 20px; }
+        .chart-card .card-title { margin-bottom: 12px; }
+        .chart-canvas-wrap {
+            position: relative;
+            width: 100%;
+            height: 220px;
+            overflow: hidden;
+        }
+        .chart-canvas-wrap canvas { width: 100%; height: 100%; cursor: crosshair; }
+
+        /* Speed histogram legend */
+        .speed-hist-legend {
+            display: flex;
+            flex-wrap: wrap;
+            margin: 10px -16px 0 0;
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+        }
+        [dir="rtl"] .speed-hist-legend { margin: 10px 0 0 -16px; }
+        .speed-hist-legend > span {
+            display: flex;
+            align-items: center;
+            margin: 0 16px 4px 0;
+        }
+        [dir="rtl"] .speed-hist-legend > span { margin: 0 0 4px 16px; }
+        .speed-hist-legend .legend-dot { margin-right: 6px; }
+        [dir="rtl"] .speed-hist-legend .legend-dot { margin-right: 0; margin-left: 6px; }
+        .speed-hist-summary {
+            display: flex;
+            flex-wrap: wrap;
+            margin: 10px -8px 0 0;
+        }
+        [dir="rtl"] .speed-hist-summary { margin: 10px 0 0 -8px; }
+        .speed-hist-stat {
+            margin: 0 8px 8px 0;
+            padding: 6px 12px;
+            border-radius: var(--radius-full);
+            background: var(--well);
+            font-size: var(--fs-caption);
+            color: var(--on-surface-variant);
+        }
+        [dir="rtl"] .speed-hist-stat { margin: 0 0 8px 8px; }
+        .speed-hist-stat .shval {
+            font-weight: 600;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* ===== MICRO-MOMENTS ===== */
+        .micro-moments-card { padding: 20px; }
+        .moment-item {
+            display: flex;
+            align-items: center;
+            padding: 10px 0;
+            font-size: var(--fs-label);
+            color: var(--on-surface);
+        }
+        .moment-item + .moment-item { border-top: 1px solid var(--hairline); }
+        .moment-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            width: 36px;
+            height: 36px;
+            margin-right: 12px;
+            border-radius: var(--radius-sm);
+            background: var(--well);
+            color: var(--on-surface-variant);
+        }
+        .moment-icon svg { width: 18px; height: 18px; }
+        .moment-text { flex: 1 1 auto; min-width: 0; }
+        .moment-tip { margin-top: 2px; font-size: var(--fs-caption); line-height: 1.35; color: var(--on-surface-variant); }
+        .moment-empty { padding: 12px 0; font-size: var(--fs-label); color: var(--on-surface-variant); }
+        [dir="rtl"] .moment-icon { margin-right: 0; margin-left: 12px; }
+        .moment-value {
+            margin-left: auto;
+            padding-left: 12px;
+            font-weight: 700;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+        [dir="rtl"] .moment-value { margin-left: 0; margin-right: auto; padding-left: 0; padding-right: 12px; }
+
+        /* Route Comparison */
+        .route-comparison-card { padding: 20px; }
+        .route-comparison-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            min-height: 44px;
+            padding: 10px 0;
+            font-size: var(--fs-label);
+        }
+        .route-comparison-item + .route-comparison-item { border-top: 1px solid var(--hairline); }
+        .route-comparison-date { color: var(--on-surface-variant); }
+        .route-comparison-eff {
+            font-weight: 600;
+            color: var(--on-surface);
+            font-variant-numeric: tabular-nums;
+        }
+        .route-comparison-delta {
+            padding: 2px 8px;
+            border-radius: var(--radius-full);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+        }
+        .route-comparison-delta.better { background: var(--primary-soft); color: var(--primary); }
+        .route-comparison-delta.worse { background: var(--danger-soft); color: var(--danger); }
+        .rc-banner {
+            display: flex;
+            align-items: flex-start;
+            padding: 12px 14px;
+            margin-bottom: 12px;
+            border-radius: var(--radius-sm);
+            background: var(--warning-soft);
+            color: var(--warning);
+        }
+        .rc-banner.is-better { background: var(--primary-soft); color: var(--primary); }
+        .rc-banner > svg { width: 20px; height: 20px; flex-shrink: 0; margin: 1px 10px 0 0; }
+        [dir="rtl"] .rc-banner > svg { margin: 1px 0 0 10px; }
+        .rc-banner-title { font-size: var(--fs-label); font-weight: 600; }
+        .rc-banner-sub { margin-top: 2px; font-size: var(--fs-caption); color: var(--on-surface-variant); }
+        .rc-compare { display: flex; margin: 0 -4px 12px; }
+        .rc-col {
+            flex: 1 1 0;
+            min-width: 0;
+            margin: 0 4px;
+            padding: 12px;
+            border-radius: var(--radius-sm);
+            background: var(--tile-raised);
+        }
+        .td-eyebrow {
+            margin-bottom: 8px;
+            font-size: var(--fs-caption);
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            color: var(--on-surface-variant);
+        }
+        .rc-stat {
+            display: flex;
+            align-items: center;
+            font-size: var(--fs-label);
+            font-variant-numeric: tabular-nums;
+            color: var(--on-surface);
+        }
+        .rc-stat + .rc-stat { margin-top: 6px; }
+        .rc-col.is-avg .rc-stat { color: var(--on-surface-variant); }
+        .rc-stat svg { width: 16px; height: 16px; flex-shrink: 0; margin-right: 8px; color: var(--on-surface-variant); }
+        [dir="rtl"] .rc-stat svg { margin-right: 0; margin-left: 8px; }
+        .cost-breakdown { margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--tile-raised); }
+        .cb-row { display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-label); color: var(--on-surface-variant); }
+        .cb-row + .cb-row { margin-top: 4px; }
+        .cb-label { display: inline-flex; align-items: center; min-width: 0; }
+        .cb-label svg { width: 16px; height: 16px; flex-shrink: 0; margin-right: 6px; }
+        [dir="rtl"] .cb-label svg { margin-right: 0; margin-left: 6px; }
+        .cb-val { margin-left: 12px; color: var(--on-surface); font-variant-numeric: tabular-nums; }
+        [dir="rtl"] .cb-val { margin-left: 0; margin-right: 12px; }
+        .cb-row.is-total { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--hairline); font-weight: 600; color: var(--on-surface); }
+        .cb-hint { display: flex; align-items: flex-start; margin-top: 4px; font-size: var(--fs-caption); color: var(--on-surface-variant); }
+        .cb-foot { margin-top: 8px; font-size: var(--fs-caption); color: var(--on-surface-variant); }
+        .rc-trend-label { font-size: var(--fs-caption); color: var(--on-surface-variant); }
+        .rc-map-btn { width: 100%; margin: 8px 0 12px; }
+        .rc-map-btn svg { width: 18px; height: 18px; margin-right: 8px; }
+        [dir="rtl"] .rc-map-btn svg { margin-right: 0; margin-left: 8px; }
+        .rc-list-head { margin: 4px 0 2px; }
+        button.route-comparison-item {
+            width: 100%;
+            border: 0;
+            border-radius: 0;
+            background: none;
+            color: inherit;
+            font: inherit;
+            text-align: inherit;
+            cursor: pointer;
+        }
+        .route-comparison-item .route-comparison-date { flex: 1 1 auto; min-width: 0; text-align: start; }
+        .route-comparison-item .route-comparison-eff { margin: 0 12px; }
+        .rc-best {
+            display: inline-block;
+            margin: 0 6px;
+            padding: 1px 8px;
+            border-radius: var(--radius-full);
+            background: var(--primary-soft);
+            color: var(--primary);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+        }
+        .rc-chevron { width: 16px; height: 16px; flex-shrink: 0; color: var(--on-surface-variant); }
+        [dir="rtl"] .rc-chevron { transform: scaleX(-1); }
+
+        /* Trip Breakdown */
+        .breakdown-bar { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+        .breakdown-bar-label { width:80px; font-size:12px; color:var(--text-secondary); flex-shrink:0; }
+        .breakdown-bar-track { flex:1; height:20px; background:var(--bg-elevated); border-radius:10px; overflow:hidden; position:relative; }
+        .breakdown-bar-fill { height:100%; border-radius:10px; transition:width 0.5s ease; }
+        .breakdown-bar-value { width:40px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--on-surface); text-align:right; }
+        .breakdown-stat { display:flex; justify-content:space-between; padding:6px 0; font-size:13px; border-bottom:1px solid var(--border-subtle); }
+        .breakdown-stat:last-child { border-bottom:none; }
+        .breakdown-stat-label { color:var(--text-secondary); }
+        .breakdown-stat-value { font-variant-numeric:tabular-nums; font-weight:600; color:var(--on-surface); }
+        .sparkline-container { height:40px; margin:8px 0; }
+
+        /* Load More / Empty / Delete / Skeleton */
+        .load-more-btn {
+            display: block;
+            width: 100%;
+            max-width: 360px;
+            min-height: 48px;
+            margin: var(--card-gap) auto 0;
+            padding: 12px 20px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: var(--secondary-container);
+            color: var(--on-secondary-container);
+            font-size: var(--fs-label);
+            font-weight: 600;
+            text-align: center;
+            cursor: pointer;
+        }
+        :root[data-android-embed="1"] .load-more-btn { min-height: 56px; font-size: var(--fs-body); }
+
+        .empty-state {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 48px 20px;
+            border-radius: var(--radius-tile);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+            text-align: center;
+        }
+        .empty-state svg { width: 56px; height: 56px; margin-bottom: 16px; color: var(--on-surface-variant); opacity: 0.6; }
+        .empty-title { margin-bottom: 8px; font-size: var(--fs-title); font-weight: 600; color: var(--on-surface); }
+        .empty-text { max-width: 420px; font-size: var(--fs-label); line-height: 1.5; color: var(--on-surface-variant); }
+
+        .detail-delete-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            min-height: 48px;
+            margin-top: 8px;
+            padding: 12px 20px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: var(--danger-soft);
+            color: var(--danger);
+            font-size: var(--fs-body);
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .detail-delete-btn svg { flex-shrink: 0; margin-right: 8px; }
+        [dir="rtl"] .detail-delete-btn svg { margin-right: 0; margin-left: 8px; }
+        @media (hover: hover) {
+            .load-more-btn:hover,
+            .detail-delete-btn:hover { -webkit-filter: brightness(1.1); filter: brightness(1.1); }
+        }
+        :root[data-android-embed="1"] .detail-delete-btn { min-height: 56px; }
+
+        .skeleton {
+            background: linear-gradient(90deg, var(--well) 25%, var(--well-2) 50%, var(--well) 75%);
+            background-size: 200% 100%;
+            animation: shimmer 1.5s infinite;
+            border-radius: var(--radius-tile);
+        }
+        @keyframes shimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+        .skeleton-card { height: 96px; margin-bottom: 10px; }
+        @media (prefers-reduced-motion: reduce) {
+            .skeleton { animation: none; }
+        }
+
+        /* ===== SETTINGS TAB ===== */
+        /* Same settings kit as Charging: width-capped section cards on wide screens,
+           Apply closes the section at the end (full width on phones). */
+        @media (min-width: 1280px) {
+            html:not([data-android-embed="1"]) .trip-list-view > .card[data-tab="storage"] { max-width: none; }
+        }
+        .trip-apply-row { display: flex; justify-content: flex-end; margin-top: 16px; }
+        .trip-apply-row > .btn { min-width: 168px; }
+        @media (max-width: 768px) {
+            .trip-apply-row > .btn { flex: 1 1 auto; min-width: 0; }
+        }
+        :root[data-android-embed="1"] .trip-apply-row > .btn { min-height: 56px; font-size: var(--fs-body); }
+        /* Rate / tank / fuel-price controls: field and unit side by side. */
+        .trip-inline-ctl { display: flex; flex-wrap: wrap; align-items: center; }
+        .trip-inline-ctl > * + * { margin-left: 8px; }
+        [dir="rtl"] .trip-inline-ctl > * + * { margin-left: 0; margin-right: 8px; }
+        .trip-currency-select { width: auto; min-width: 0; max-width: 170px; }
+        .trip-num-input { flex: 0 0 auto; width: 104px; min-width: 0; font-variant-numeric: tabular-nums; }
+        .trip-unit-label { font-size: var(--fs-label); color: var(--on-surface-variant); white-space: nowrap; }
+        :root[data-android-embed="1"] .trip-num-input,
+        :root[data-android-embed="1"] .trip-currency-select { min-height: 56px; }
+        /* Rate / fuel price: one group, the unit sits inside the amount field; never wraps. */
+        .trip-inline-ctl.trip-rate-ctl { flex-wrap: nowrap; }
+        .trip-rate-ctl > .trip-currency-select { flex: 0 1 auto; min-height: 48px; border-radius: var(--radius-sm); }
+        .trip-rate-field { position: relative; display: block; flex: 0 0 auto; width: 148px; min-width: 0; }
+        .trip-rate-field > .trip-num-input { display: block; width: 100%; min-height: 48px; padding-right: 60px; border-radius: var(--radius-sm); }
+        .trip-rate-field > .trip-unit-label {
+            position: absolute;
+            top: 50%;
+            right: 14px;
+            -webkit-transform: translateY(-50%);
+            transform: translateY(-50%);
+            pointer-events: none;
+        }
+        [dir="rtl"] .trip-rate-field > .trip-num-input { padding-right: 14px; padding-left: 60px; }
+        [dir="rtl"] .trip-rate-field > .trip-unit-label { right: auto; left: 14px; }
+        :root[data-android-embed="1"] .trip-rate-field > .trip-num-input { min-height: 56px; }
+        @media (max-width: 768px) {
+            /* Full-width row under the label: currency ~45%, amount + unit the rest. */
+            .trip-rate-ctl > .trip-currency-select { flex: 0 0 45%; width: 45%; max-width: none; }
+            .trip-rate-ctl > .trip-rate-field { flex: 1 1 auto; width: auto; }
+            /* Tank: amount and the L / gal switch share the row. */
+            .trip-inline-ctl:not(.trip-rate-ctl) { flex-wrap: nowrap; }
+            .trip-inline-ctl:not(.trip-rate-ctl) > .trip-num-input { flex: 1 1 auto; width: auto; }
+            .trip-inline-ctl:not(.trip-rate-ctl) > .btn-group { flex: 0 0 auto; width: auto; }
+        }
+    </style>
+</head>
+<body class="trips-page">
+    <div class="app-layout">
+        <!-- Sidebar -->
+        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=24) -->
+        <div id="app-shell-mount"></div>
+        <!-- Main Content -->
+        <main class="main-content" aria-busy="true" inert style="pointer-events:none">
+            <div class="mobile-header">
+                <button class="menu-toggle" type="button" onclick="toggleSidebar()" aria-label="Open menu" data-i18n-attr="aria-label:genai.aria_open_menu">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                </button>
+                <span style="font-weight:600;" data-i18n="trip.page_title_short">Trips</span>
+                <div style="width:40px;"></div>
+            </div>
+
+            <header class="page-header">
+                <h1 class="page-title" data-i18n="trip.page_title_short">Trips</h1>
+                <div class="header-actions">
+                    <div class="header-badge">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        <span id="currentTime">--:--</span>
+                    </div>
+                </div>
+            </header>
+
+            <div class="page-body">
+                <!-- ========== TRIP LIST VIEW ========== -->
+                <div class="trip-list-view" id="tripListView">
+
+                    <!-- Hero: Driver Score + Range -->
+                    <div class="hero-row" data-tab="stats" id="heroRow">
+                        <div class="score-hero-card" id="scoreHeroCard">
+                            <div class="card-title" style="margin-bottom:16px;align-self:flex-start;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                                <span data-i18n="trip.card.driver_score">Driver Score</span>
+                            </div>
+                            <div class="score-circle">
+                                <canvas id="scoreCircleCanvas" width="320" height="320"></canvas>
+                                <div class="score-circle-inner">
+                                    <span class="score-star" id="scoreStar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.94 5.96 6.58.96-4.76 4.64 1.12 6.55L12 17.52l-5.88 3.09 1.12-6.55L2.48 9.42l6.58-.96z"/></svg></span>
+                                    <span class="score-hero-number" id="scoreHeroNumber">--</span>
+                                    <span class="score-max">/100</span>
+                                </div>
+                            </div>
+                            <div class="score-hero-label" id="scoreHeroLabel">--</div>
+                            <div class="score-hero-tooltip" id="scoreHeroTooltip">
+                                <div class="score-hero-tooltip-title" id="scoreTooltipTitle" data-i18n="trip.card.driver_score">Driver Score</div>
+                                <div class="score-hero-tooltip-tier" id="scoreTooltipTiers">
+                                    <span class="score-tier-pill t-poor" data-i18n="trip.score_descriptors.excellent_zone">0–39 Poor</span>
+                                    <span class="score-tier-pill t-average" data-i18n="trip.score_descriptors.average_zone">40–59 Average</span>
+                                    <span class="score-tier-pill t-good" data-i18n="trip.score_descriptors.good_zone">60–79 Good</span>
+                                    <span class="score-tier-pill t-excellent" data-i18n="trip.score_descriptors.high_zone">80–100 Excellent</span>
+                                </div>
+                                <div class="score-hero-tooltip-desc" id="scoreTooltipDesc" data-i18n="trip.card.score_tooltip">Your overall driving efficiency score based on 5 criteria: anticipation, smoothness, speed discipline, efficiency, and consistency.</div>
+                                <div class="score-hero-tooltip-tip" id="scoreTooltipTip"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg><span id="scoreTooltipTipText" data-i18n="trip.card.score_tip">Focus on your weakest category to see the biggest improvement.</span></div>
+                            </div>
+                        </div>
+
+                        <div class="range-hero-card" id="rangeHeroCard">
+                            <div class="range-hero-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                                <span data-i18n="trip.card.personalized_range">Personalized Range</span>
+                            </div>
+                            <div style="position:relative;width:140px;height:140px;margin-bottom:12px;">
+                                <canvas id="rangeCircleCanvas" width="280" height="280" style="width:100%;height:100%;"></canvas>
+                                <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;line-height:1;">
+                                    <svg class="trip-gauge-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.4 2 4.8 13.2h6.1L9.8 22l9.4-12.5h-6.1L13.4 2z"/></svg>
+                                    <span id="rangeCircleValue" class="trip-gauge-value">--</span>
+                                    <span id="rangeCircleUnit" class="trip-gauge-unit">km</span>
+                                </div>
+                            </div>
+                            <div id="rangeDeltaCapsule" class="range-delta-capsule neutral" style="display:none;"></div>
+                            <div id="rangeCalibrateRow" class="range-cal-row" style="display:none;"></div>
+                            <div id="rangeHeroContent">
+                                <div class="range-hero-no-data">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                                    <div data-i18n="trip.unlock_range">Drive more trips to unlock personalized range estimates</div>
+                                </div>
+                            </div>
+                            <div class="range-hero-tooltip" id="rangeHeroTooltip" style="display:none;"></div>
+                        </div>
+
+                        <!-- Cost per km Card -->
+                        <div id="costHeroCard" class="cost-hero-card">
+                            <div class="cost-hero-title">
+                                <span class="cost-hero-emoji" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7a3 3 0 0 1 3-3h11v16H7a3 3 0 0 1-3-3V7z"/><path d="M4 8h14M14 12h7v5h-7a2.5 2.5 0 0 1 0-5z"/></svg></span>
+                                <span class="cost-hero-title-text"><span data-i18n="trip.card.cost_per">Cost per</span> <span id="costPerDistLabel">km</span></span>
+                            </div>
+                            <div id="costNoRate" style="position:relative;">
+                                <div style="position:relative;width:140px;height:140px;margin:0 auto 8px;">
+                                    <canvas id="costCircleCanvas" width="280" height="280" style="width:100%;height:100%;"></canvas>
+                                    <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;line-height:1;">
+                                        <span class="trip-gauge-symbol" id="costCircleIcon">$</span>
+                                        <span class="trip-gauge-value trip-gauge-value--muted">--</span>
+                                        <span class="trip-gauge-unit">/km</span>
+                                    </div>
+                                </div>
+                                <div class="cost-hint"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg><span data-i18n="trip.cost_hint">Set your electricity rate in Settings → Electricity Rate</span></div>
+                            </div>
+                            <div id="costHeroData" style="display:none;">
+                                <div style="position:relative;width:140px;height:140px;margin:0 auto 8px;">
+                                    <canvas id="costCircleCanvasActive" width="280" height="280" style="width:100%;height:100%;"></canvas>
+                                    <div style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;line-height:1;">
+                                        <span class="trip-gauge-symbol trip-gauge-symbol--active" id="costCircleIconActive">$</span>
+                                        <span id="costPerKmValue" class="trip-gauge-value trip-gauge-value--sm">--</span>
+                                        <span id="costPerKmUnit" class="trip-gauge-unit">/km</span>
+                                    </div>
+                                </div>
+                                <div id="costPerKwhInfo" class="trip-gauge-note">-- kWh/km avg</div>
+                                <div id="costFormulaCapsule" class="cost-formula-capsule" style="display:none;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Top Row: Radar + Summary -->
+                    <div class="top-row" data-tab="stats">
+                        <div class="radar-card">
+                            <div class="card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="12 2 22 8.5 19 20 5 20 2 8.5"/></svg>
+                                <span data-i18n="trip.dna.title">Driving DNA</span>
+                            </div>
+                            <div class="radar-canvas-wrap">
+                                <canvas id="radarChart"></canvas>
+                                <div class="radar-tooltip" id="radarTooltip">
+                                    <div class="radar-tooltip-title" id="radarTooltipTitle"></div>
+                                    <div class="radar-tooltip-score" id="radarTooltipScore"></div>
+                                    <div class="radar-tooltip-desc" id="radarTooltipDesc"></div>
+                                    <div class="radar-tooltip-tip" id="radarTooltipTip"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Period filters (sticky); custom range sits below, outside the sticky shell. -->
+                    <div class="trips-top-bar trips-period-sticky" data-tab="trips" id="tripFilters">
+                        <!-- trips.js finds the buttons with #tripFilters .filter-tab. -->
+                        <div class="trip-period-row">
+                            <div class="filter-tabs">
+                                <button class="filter-tab active" data-days="7" onclick="TRIPS.quickFilter(7, this)" data-i18n="trip.filter.days_7">7 Days</button>
+                                <button class="filter-tab" data-days="14" onclick="TRIPS.quickFilter(14, this)" data-i18n="trip.filter.days_14">14 Days</button>
+                                <button class="filter-tab" data-days="30" onclick="TRIPS.quickFilter(30, this)" data-i18n="trip.filter.days_30">30 Days</button>
+                            </div>
+                            <button class="filter-tab" id="tripCustomTab" onclick="TRIPS.toggleCustomRange(this)" data-i18n="trip.filter.custom"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="3"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><path d="M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01"/></svg>Custom</button>
+                        </div>
+                    </div>
+                        <!-- Custom date range (hidden until "Custom" is tapped). Each
+                             field opens the shared calendar popup — mirrors the
+                             charging-page date picker look & feel. -->
+                        <div class="trip-range-row" data-tab="trips" id="tripRangeRow">
+                            <div class="trip-range-dates">
+                                <button class="calendar-toggle" id="tripFromToggle" onclick="TRIPS.openCalendar('from')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                                    <span id="tripFromText" data-i18n="trip.daterange.from">From</span>
+                                </button>
+                                <span class="trip-range-arrow" aria-hidden="true">→</span>
+                                <button class="calendar-toggle" id="tripToToggle" onclick="TRIPS.openCalendar('to')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                                    <span id="tripToText" data-i18n="trip.daterange.to">To</span>
+                                </button>
+                            </div>
+                            <button class="btn btn-primary trip-range-apply" onclick="TRIPS.applyCustomRange()" data-i18n="trip.daterange.apply">Apply</button>
+                        </div>
+
+                    <!-- Weekly Summary — lives on the Trips tab now (was on Stats);
+                         it summarises the visible trip list, so it belongs alongside it. -->
+                    <div class="summary-card" data-tab="trips">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                            <span id="tripSummaryTitle" data-i18n="trip.period_summary">Period Summary</span>
+                        </div>
+                        <div class="summary-grid" id="weeklySummary" role="group" aria-labelledby="tripSummaryTitle">
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryTrips">--</div><div class="summary-stat-label" data-i18n="trip.summary.trips">Trips</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryDistance">--</div><div class="summary-stat-label" id="summaryDistanceLabel">km</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryTime">--</div><div class="summary-stat-label" data-i18n="trip.summary.hours">Hours</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryEfficiency">--</div><div class="summary-stat-label" data-i18n="trip.summary.avg_score">Avg Score</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryEnergy">--</div><div class="summary-stat-label" data-i18n="trip.summary.kwh">kWh</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryConsumption">--</div><div class="summary-stat-label" id="summaryConsumptionLabel">kWh/100km</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryEfficiency2">--</div><div class="summary-stat-label" id="summaryEfficiency2Label">km/kWh</div></div>
+                            <div class="summary-stat phev-only" id="summaryFuelTile" style="display:none;"><div class="summary-stat-value" id="summaryFuel">--</div><div class="summary-stat-label" id="summaryFuelLabel" data-i18n="trip.summary.litres">Petrol</div></div>
+                            <div class="summary-stat"><div class="summary-stat-value" id="summaryCost">--</div><div class="summary-stat-label" data-i18n="trip.summary.cost">Cost</div></div>
+                        </div>
+                    </div>
+
+                    <!-- Trip List -->
+                    <div data-tab="trips" id="tripList">
+                        <div id="tripListSkeleton">
+                            <div class="skeleton skeleton-card"></div>
+                            <div class="skeleton skeleton-card"></div>
+                            <div class="skeleton skeleton-card"></div>
+                        </div>
+                    </div>
+
+                    <!-- Empty State -->
+                    <div class="empty-state" data-tab="trips" id="tripEmptyState" style="display:none;">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+                        <div class="empty-title" data-i18n="trip.no_trips_yet">No trips recorded yet</div>
+                        <div class="empty-text" data-i18n="trip.no_trips_hint">Enable trip analytics and start driving to see your trips here</div>
+                        <!-- Shown by _applyEnabledHint() only while trips are OFF. -->
+                        <button class="btn btn-primary" id="tripEnableFromEmpty" style="display:none;margin-top:16px;" onclick="TRIPS.enableFromEmptyState()" data-i18n="trip.enable_now">Turn on trip recording</button>
+                    </div>
+
+                    <button class="load-more-btn" data-tab="trips" id="loadMoreBtn" style="display:none;" onclick="TRIPS.loadMore()" data-i18n="trip.load_more">Load More Trips</button>
+
+                    <!-- Trip settings (Settings tab). Storage moved to storage.html. -->
+                    <div class="card" data-tab="storage">
+                        <div class="card-header">
+                            <div class="card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>
+                                <span data-i18n="trip.settings.title">Trip Analytics</span>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="trip.settings.title">Trip Analytics</div>
+                                    <div class="setting-desc" data-i18n="trip.settings.auto_record">Automatically record trips and compute driving scores</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="tripsEnabled" onchange="TRIPS.toggleEnabled()" aria-label="Trip Analytics" data-i18n-attr="aria-label:trip.settings.title">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <!-- Electricity Rate -->
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="trip.settings.elec_rate_label">Electricity Rate</div>
+                                    <div class="setting-desc" data-i18n="trip.settings.rate_help">Cost per kWh for trip cost calculation</div>
+                                </div>
+                                <div class="setting-control trip-inline-ctl trip-rate-ctl">
+                                    <select id="currencySelect" class="select-input trip-currency-select" onchange="TRIPS.showApplyNeeded()" data-i18n-attr="aria-label:trip.settings.elec_rate_label" aria-label="Electricity Rate">
+                                        <optgroup label="Common" data-i18n-attr="label:common.tz_group_common">
+                                            <option value="$">$ USD</option>
+                                            <option value="€">€ EUR</option>
+                                            <option value="£">£ GBP</option>
+                                            <option value="¥">¥ JPY</option>
+                                            <option value="A$">A$ AUD</option>
+                                            <option value="C$">C$ CAD</option>
+                                            <option value="CHF ">CHF</option>
+                                        </optgroup>
+                                        <optgroup label="Asia / Pacific" data-i18n-attr="label:common.tz_group_asia">
+                                            <option value="₹">₹ INR</option>
+                                            <option value="रू">रू NPR</option>
+                                            <option value="CN¥">CN¥ CNY</option>
+                                            <option value="HK$">HK$ HKD</option>
+                                            <option value="NT$">NT$ TWD</option>
+                                            <option value="₩">₩ KRW</option>
+                                            <option value="฿">฿ THB</option>
+                                            <option value="RM">RM MYR</option>
+                                            <option value="S$">S$ SGD</option>
+                                            <option value="Rp">Rp IDR</option>
+                                            <option value="₱">₱ PHP</option>
+                                            <option value="₫">₫ VND</option>
+                                            <option value="₸">₸ KZT</option>
+                                            <option value="NZ$">NZ$ NZD</option>
+                                        </optgroup>
+                                        <optgroup label="Middle East / Africa" data-i18n-attr="label:common.tz_group_mideast">
+                                            <option value="AED ">AED</option>
+                                            <option value="SAR ">SAR</option>
+                                            <option value="QAR ">QAR</option>
+                                            <option value="₪">₪ ILS</option>
+                                            <option value="R ">R ZAR</option>
+                                        </optgroup>
+                                        <optgroup label="Europe (non-EUR)" data-i18n-attr="label:common.tz_group_europe">
+                                            <option value="NOK ">NOK kr</option>
+                                            <option value="SEK ">SEK kr</option>
+                                            <option value="DKK ">DKK kr</option>
+                                            <option value="zł">zł PLN</option>
+                                            <option value="Kč">Kč CZK</option>
+                                            <option value="Ft">Ft HUF</option>
+                                            <option value="₺">₺ TRY</option>
+                                            <option value="₽">₽ RUB</option>
+                                            <option value="₴">₴ UAH</option>
+                                        </optgroup>
+                                        <optgroup label="Latin America" data-i18n-attr="label:common.tz_group_latam">
+                                            <option value="R$">R$ BRL</option>
+                                            <option value="MX$">MX$ MXN</option>
+                                            <option value="AR$">AR$ ARS</option>
+                                            <option value="CLP$">CLP$ CLP</option>
+                                            <option value="S/">S/ PEN</option>
+                                            <option value="COL$">COL$ COP</option>
+                                        </optgroup>
+                                    </select>
+                                    <span class="trip-rate-field">
+                                        <input type="number" id="rateInput" placeholder="0.00" step="0.01" min="0" onchange="TRIPS.showApplyNeeded()" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.elec_rate_label" aria-label="Electricity Rate">
+                                        <span class="trip-unit-label">/kWh</span>
+                                    </span>
+                                </div>
+                            </div>
+                            <!-- Which rate actually priced recent trips. The inner span
+                                 carries NO data-i18n on purpose: applyRateSourceNote()
+                                 composes a concrete rate string that the i18n hydrate
+                                 pass would otherwise overwrite. -->
+                            <div class="setting-row" id="tripRateSourceNote" style="display:none;">
+                                <div class="setting-info">
+                                    <div class="setting-desc"><span id="tripRateSourceText"></span></div>
+                                </div>
+                            </div>
+                            <!-- Fuel settings (PHEV only — TRIPS.applyPhevVisibility toggles #phevTankRow + #phevFuelPriceRow) -->
+                            <div class="setting-row phev-only" id="phevTankRow" style="display:none;">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="trip.settings.tank_capacity_label">Tank Capacity</div>
+                                    <div class="setting-desc" data-i18n="trip.settings.tank_capacity_help">Fuel tank size — needed to compute litres burned from BYD's % reading</div>
+                                </div>
+                                <div class="setting-control trip-inline-ctl">
+                                    <input type="number" id="tankCapacityInput" placeholder="0.0" step="0.1" min="0" onchange="TRIPS.showApplyNeeded()" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.tank_capacity_label" aria-label="Tank Capacity">
+                                    <div class="btn-group">
+                                        <button class="btn-toggle active" id="fuelUnitL" onclick="TRIPS.setFuelUnit('L')" data-i18n="trip.settings.fuel_unit_l">L</button>
+                                        <button class="btn-toggle" id="fuelUnitGal" onclick="TRIPS.setFuelUnit('gal')" data-i18n="trip.settings.fuel_unit_gal">gal</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="setting-row phev-only" id="phevFuelPriceRow" style="display:none;">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="trip.settings.fuel_price_label">Fuel Price</div>
+                                    <div class="setting-desc" data-i18n="trip.settings.fuel_price_help">Price per litre (or gallon) for petrol cost calculation</div>
+                                </div>
+                                <div class="setting-control trip-inline-ctl trip-rate-ctl">
+                                    <span class="trip-rate-field">
+                                        <input type="number" id="fuelPriceInput" placeholder="0.00" step="0.01" min="0" onchange="TRIPS.showApplyNeeded()" class="text-input trip-num-input" data-i18n-attr="aria-label:trip.settings.fuel_price_label" aria-label="Fuel Price">
+                                        <span id="fuelPriceUnitLabel" class="trip-unit-label">/L</span>
+                                    </span>
+                                </div>
+                            </div>
+                            <!-- Distance Unit -->
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="trip.settings.distance_unit">Distance Unit</div>
+                                    <div class="setting-desc" data-i18n="trip.settings.distance_unit_desc">Display distances and speeds in km or miles</div>
+                                </div>
+                                <div class="setting-control">
+                                    <div class="btn-group">
+                                        <button class="btn-toggle active" id="unitKm" onclick="TRIPS.setDistanceUnit('km')" data-i18n="trip.settings.unit_km">km</button>
+                                        <button class="btn-toggle" id="unitMi" onclick="TRIPS.setDistanceUnit('mi')" data-i18n="trip.settings.unit_miles">miles</button>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="trip-apply-row">
+                                <button class="btn btn-primary" id="storageApplyBtn" onclick="TRIPS.applyStorageSettings()" disabled data-i18n="common.apply_changes">Apply Changes</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Trip storage, Recover Missing Trips and BYD CDR cleanup live on the Storage page. -->
+                    <a class="card r-link-card" href="storage.html" data-tab="storage">
+                        <span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span>
+                        <span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="trip.settings.storage_location_desc">Choose where to save trip telemetry</span></span>
+                        <svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                    </a>
+                </div>
+
+                <!-- ========== TRIP DETAIL VIEW ========== -->
+                <div class="trip-detail" id="tripDetail">
+                    <div class="detail-header">
+                        <button class="detail-back-btn" onclick="TRIPS.hideDetail()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 12H5"/><path d="M12 19l-7-7 7-7"/></svg>
+                            <span data-i18n="trip.detail.back">Back to Trips</span>
+                        </button>
+                        <span class="detail-pager">
+                            <button type="button" class="detail-back-btn detail-pager-btn" id="tripPrevBtn" onclick="TRIPS.navigateTrip(-1)" disabled>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                                <span data-i18n="common.nav_previous">Previous</span>
+                            </button>
+                            <button type="button" class="detail-back-btn detail-pager-btn detail-pager-next" id="tripNextBtn" onclick="TRIPS.navigateTrip(1)" disabled>
+                                <span data-i18n="common.nav_next">Next</span>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                            </button>
+                        </span>
+                        <button class="detail-back-btn" id="detailExportBtn" onclick="TripExport.open()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                            <span data-i18n="trip.detail.export">Export</span>
+                        </button>
+                    </div>
+
+                    <!-- Summary Header -->
+                    <div class="detail-summary" id="detailSummary">
+                        <div style="font-size:18px;font-weight:600;color:var(--text-primary);" id="detailTitle">--</div>
+                        <div style="font-size:13px;color:var(--text-muted);margin-top:4px;" id="detailSubtitle">--</div>
+                        <div class="detail-summary-grid">
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailDistance">--</div><div class="detail-stat-label" id="detailDistanceLabel">km</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailDuration">--</div><div class="detail-stat-label" data-i18n="trip.detail.duration">Duration</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocDelta">--</div><div class="detail-stat-label" data-i18n="trip.detail.soc_used">SoC Used</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailEfficiency">--</div><div class="detail-stat-label" data-i18n="trip.detail.energy">Energy</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailConsumption" style="color:var(--brand-primary);">--</div><div class="detail-stat-label" id="detailConsumptionLabel">kWh/100km</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailEfficiency2" style="color:var(--brand-primary);">--</div><div class="detail-stat-label" id="detailEfficiency2Label">km/kWh</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailAvgSpeed">--</div><div class="detail-stat-label" id="detailAvgSpeedLabel" data-i18n="trip.detail.avg_kmh">Avg km/h</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailMaxSpeed">--</div><div class="detail-stat-label" id="detailMaxSpeedLabel" data-i18n="trip.detail.max_kmh">Max km/h</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocStart">--</div><div class="detail-stat-label" data-i18n="trip.detail.start_soc">Start SoC</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailSocEnd">--</div><div class="detail-stat-label" data-i18n="trip.detail.end_soc">End SoC</div></div>
+                            <div class="detail-stat" id="detailOdoStartTile" style="display:none;"><div class="detail-stat-value" id="detailOdoStart">--</div><div class="detail-stat-label" data-i18n="trip.detail.start_odo">Start Odometer</div></div>
+                            <div class="detail-stat" id="detailOdoEndTile" style="display:none;"><div class="detail-stat-value" id="detailOdoEnd">--</div><div class="detail-stat-label" data-i18n="trip.detail.end_odo">End Odometer</div></div>
+                            <div class="detail-stat phev-only" id="detailFuelStartTile" style="display:none;"><div class="detail-stat-value" id="detailFuelStart" style="color:var(--warning);">--</div><div class="detail-stat-label" data-i18n="trip.detail.start_fuel">Start Fuel</div></div>
+                            <div class="detail-stat phev-only" id="detailFuelEndTile" style="display:none;"><div class="detail-stat-value" id="detailFuelEnd" style="color:var(--warning);">--</div><div class="detail-stat-label" data-i18n="trip.detail.end_fuel">End Fuel</div></div>
+                            <div class="detail-stat phev-only" id="detailLitresUsedTile" style="display:none;"><div class="detail-stat-value" id="detailLitresUsed" style="color:var(--warning);">--</div><div class="detail-stat-label" data-i18n="trip.detail.litres_used">Petrol Used</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailTemp">--</div><div class="detail-stat-label" data-i18n="trip.detail.temp_c">Temp °C</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailCost" style="color:var(--warning);">--</div><div class="detail-stat-label" data-i18n="trip.detail.cost">Cost</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailElevGain" style="color:var(--success);">--</div><div class="detail-stat-label" data-i18n="trip.detail.elev_up">Elev ↑</div></div>
+                            <div class="detail-stat"><div class="detail-stat-value" id="detailElevLoss" style="color:var(--danger);">--</div><div class="detail-stat-label" data-i18n="trip.detail.elev_down">Elev ↓</div></div>
+                        </div>
+                        <div class="grad-pill-row"><span id="detailGradientPill" class="grad-pill" style="display:none;"></span></div>
+                    </div>
+
+                    <!-- Recovered-trip banner: explains why battery/energy/score
+                         tiles are empty on a trip rebuilt from GPS telemetry. -->
+                    <div class="recovered-banner" id="detailRecoveredBanner" style="display:none;">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                        <div style="display:flex;flex-direction:column;gap:8px;flex:1;min-width:0;">
+                            <span id="detailRecoveredNote" data-i18n="trip.recovered.detail_note">Recovered from telemetry. Distance, speed and elevation are reconstructed from GPS; battery, energy, cost and driving scores were not recorded for this trip.</span>
+                            <!-- Shown only when the trip has telemetry but no
+                                 driving scores: POST /api/trips/{id}/rescore -->
+                            <button type="button" class="btn btn-secondary" id="detailRescoreBtn" onclick="TRIPS.rescoreCurrentTrip()" style="display:none;align-self:flex-start;font-size:12px;padding:6px 12px;" data-i18n="trip.partial.rescore_button">Compute driving scores</button>
+                        </div>
+                    </div>
+
+                    <!-- Timeline Slider -->
+                    <div class="timeline-slider-card" id="timelineSliderCard" style="display:none;">
+                        <div class="timeline-slider-header">
+                            <div class="card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                                <span data-i18n="trip.timeline.title">Trip Timeline</span>
+                            </div>
+                            <div class="timeline-slider-info" id="sliderInfo">
+                                <span class="timeline-slider-stat"><span data-i18n="trip.timeline.speed">Speed</span>: <span class="tval" id="sliderSpeed">--</span> <span id="sliderSpeedUnit">km/h</span></span>
+                                <span class="timeline-slider-stat"><span data-i18n="trip.timeline.accel">Accel</span>: <span class="tval" id="sliderAccel">--</span>%</span>
+                                <span class="timeline-slider-stat"><span data-i18n="trip.timeline.brake">Brake</span>: <span class="tval" id="sliderBrake">--</span>%</span>
+                                <span class="timeline-slider-stat" style="color:rgba(245,158,11,0.7);"><span data-i18n="trip.timeline.soc">SoC</span>: <span class="tval" id="sliderSoc" style="color:rgba(245,158,11,0.9);">--</span>%</span>
+                            </div>
+                        </div>
+                        <div class="timeline-slider-wrap">
+                            <input type="range" id="timelineSlider" min="0" max="100" value="0" oninput="TRIPS.onSliderInput(this.value)">
+                        </div>
+                        <div class="timeline-slider-labels">
+                            <span id="sliderStartTime">0:00</span>
+                            <span id="sliderCurrentTime" style="color:var(--brand-primary);font-weight:600;">--:--</span>
+                            <span id="sliderEndTime">--:--</span>
+                        </div>
+                    </div>
+
+                    <!-- Route Map -->
+                    <div class="map-card">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+                            <span data-i18n="trip.route.title">Route</span>
+                        </div>
+                        <div id="tripMap"></div>
+                        <div class="map-speed-legend">
+                            <span><span class="legend-dot" style="background:var(--success)"></span> <span id="routeSpeedLow" data-i18n="trip.route.speed_low">&lt;40 km/h</span></span>
+                            <span><span class="legend-dot" style="background:var(--warning)"></span> <span id="routeSpeedMid" data-i18n="trip.route.speed_mid">40–80 km/h</span></span>
+                            <span><span class="legend-dot" style="background:var(--danger)"></span> <span id="routeSpeedHigh" data-i18n="trip.route.speed_high">&gt;80 km/h</span></span>
+                        </div>
+                    </div>
+
+
+                    <!-- Speed & Pedal Timeline -->
+                    <div class="chart-card">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                            <span data-i18n="trip.timeline.speed_pedal_title">Speed &amp; Pedal Timeline</span>
+                        </div>
+                        <div style="display:flex;gap:12px;margin-bottom:8px;font-size:11px;color:var(--text-muted);">
+                            <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:3px;background:var(--brand-primary);border-radius:2px;display:inline-block;"></span> <span data-i18n="trip.timeline.legend_speed">Speed</span></span>
+                            <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:8px;background:rgba(14,165,233,0.3);border-radius:2px;display:inline-block;"></span> <span data-i18n="trip.timeline.legend_accel">Accel</span></span>
+                            <span style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:8px;background:rgba(239,68,68,0.3);border-radius:2px;display:inline-block;"></span> <span data-i18n="trip.timeline.legend_brake">Brake</span></span>
+                            <span id="tlLegendSoc" style="display:flex;align-items:center;gap:4px;"><span style="width:12px;height:0;border-top:2px dashed rgba(245,158,11,0.5);display:inline-block;"></span> <span data-i18n="trip.timeline.legend_soc">SoC%</span></span>
+                        </div>
+                        <div class="chart-canvas-wrap">
+                            <canvas id="timelineChart"></canvas>
+                        </div>
+                        <div style="display:flex;justify-content:space-around;padding-top:10px;border-top:1px solid var(--border-subtle);margin-top:10px;">
+                            <div style="text-align:center;"><span style="font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;color:var(--text-primary);" id="tlAccelPct">--%</span><div style="font-size:10px;color:var(--text-muted);margin-top:2px;" data-i18n="trip.timeline.accelerating">Accelerating</div></div>
+                            <div style="text-align:center;"><span style="font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;color:var(--accent);" id="tlCoastPct">--%</span><div style="font-size:10px;color:var(--text-muted);margin-top:2px;" data-i18n="trip.timeline.coasting">Coasting</div></div>
+                            <div style="text-align:center;"><span style="font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;color:var(--danger);" id="tlBrakePct">--%</span><div style="font-size:10px;color:var(--text-muted);margin-top:2px;" data-i18n="trip.timeline.braking">Braking</div></div>
+                        </div>
+                    </div>
+
+                    <!-- Speed Distribution -->
+                    <div class="chart-card">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="12" width="4" height="8" rx="1"/><rect x="10" y="8" width="4" height="12" rx="1"/><rect x="17" y="4" width="4" height="16" rx="1"/></svg>
+                            <span data-i18n="trip.speed_dist.title">Speed Distribution</span>
+                        </div>
+                        <div class="chart-canvas-wrap">
+                            <canvas id="speedHistogram"></canvas>
+                        </div>
+                        <div class="speed-hist-legend">
+                            <span><span class="legend-dot" style="background:var(--warning);width:8px;height:8px;border-radius:50%;display:inline-block"></span> <span id="speedDistLow" data-i18n="trip.speed_dist.low">Low (&lt;40)</span></span>
+                            <span><span class="legend-dot" style="background:var(--success);width:8px;height:8px;border-radius:50%;display:inline-block"></span> <span id="speedDistNormal" data-i18n="trip.speed_dist.normal">Normal (40–80)</span></span>
+                            <span><span class="legend-dot" style="background:var(--danger);width:8px;height:8px;border-radius:50%;display:inline-block"></span> <span id="speedDistHigh" data-i18n="trip.speed_dist.high">High (&gt;80)</span></span>
+                        </div>
+                        <div class="speed-hist-summary" id="speedHistSummary"></div>
+                    </div>
+
+                    <!-- Micro-Moments -->
+                    <div class="micro-moments-card" id="microMomentsCard">
+                        <div class="card-title" style="margin-bottom:8px;">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+                            <span data-i18n="trip.micro.title">Micro-Moments</span>
+                        </div>
+                        <div id="microMomentsList"></div>
+                    </div>
+
+                    <!-- Route Comparison -->
+                    <div class="route-comparison-card" id="routeComparisonCard" style="display:none;">
+                        <div class="card-title" style="margin-bottom:12px;">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+                            <span data-i18n="trip.route_compare.title">Route Comparison</span>
+                        </div>
+                        <div id="routeComparisonContent"></div>
+                        <div id="routeMapOverlay" style="display:none;margin-top:12px;">
+                            <div id="routeCompareMap" style="height:300px;border-radius:12px;overflow:hidden;"></div>
+                            <div id="routeMapLegend" style="display:flex;gap:12px;margin-top:8px;font-size:11px;color:var(--text-muted);"></div>
+                        </div>
+                    </div>
+
+                    <!-- Driving DNA Breakdown (at bottom for deep-dive) -->
+                    <div class="scores-card" id="scoreBreakdownCard">
+                        <div class="card-title" style="margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
+                            <div style="display:flex; align-items:center; gap:8px;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="12 2 22 8.5 19 20 5 20 2 8.5"/></svg>
+                                <span data-i18n="trip.scores.breakdown_title">Driving DNA Breakdown</span>
+                            </div>
+                            <span class="scores-coach-hint" data-i18n="trip.scores.tap_for_coaching"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>Tap rows for coaching</span>
+                        </div>
+                        <div id="scoreBreakdown">
+                            <div class="score-row" onclick="TRIPS.toggleScoreDetail(this)">
+                                <div class="score-row-top">
+                                    <span class="score-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span>
+                                    <span class="score-label" data-i18n="trip.scores.anticipation">Anticipation</span>
+                                    <div class="score-bar-track"><div class="score-bar-fill" id="scoreAnticipation" style="width:0%"></div></div>
+                                    <span class="score-number" id="scoreAnticipationVal">--</span>
+                                </div>
+                                <div class="score-detail">
+                                    <div class="score-detail-text" data-i18n="trip.scores.anticipation_text">Measures how well you read traffic ahead and lift off the accelerator early before braking. Higher scores mean less energy wasted on sudden stops.</div>
+                                    <div class="score-detail-tip" data-i18n="trip.scores.anticipation_tip"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>Tip: Coast more before red lights and slow traffic. Lift off the pedal 3–5 seconds earlier than usual.</div>
+                                </div>
+                            </div>
+                            <div class="score-row" onclick="TRIPS.toggleScoreDetail(this)">
+                                <div class="score-row-top">
+                                    <span class="score-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9c2.5-2.5 4.5-2.5 7 0s4.5 2.5 7 0 4.5-2.5 6 0"/><path d="M2 15c2.5-2.5 4.5-2.5 7 0s4.5 2.5 7 0 4.5-2.5 6 0"/></svg></span>
+                                    <span class="score-label" data-i18n="trip.scores.smoothness">Smoothness</span>
+                                    <div class="score-bar-track"><div class="score-bar-fill" id="scoreSmoothness" style="width:0%"></div></div>
+                                    <span class="score-number" id="scoreSmoothnessVal">--</span>
+                                </div>
+                                <div class="score-detail">
+                                    <div class="score-detail-text" data-i18n="trip.scores.smoothness_text">Tracks how gradually you apply and release the accelerator and brake pedals. Jerky inputs waste energy and reduce comfort.</div>
+                                    <div class="score-detail-tip" data-i18n="trip.scores.smoothness_tip"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>Tip: Pretend there's a glass of water on the dashboard. Smooth pedal transitions keep it from spilling.</div>
+                                </div>
+                            </div>
+                            <div class="score-row" onclick="TRIPS.toggleScoreDetail(this)">
+                                <div class="score-row-top">
+                                    <span class="score-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></span>
+                                    <span class="score-label" data-i18n="trip.scores.speed_discipline">Speed Discipline</span>
+                                    <div class="score-bar-track"><div class="score-bar-fill" id="scoreSpeedDisc" style="width:0%"></div></div>
+                                    <span class="score-number" id="scoreSpeedDiscVal">--</span>
+                                </div>
+                                <div class="score-detail">
+                                    <div class="score-detail-text" data-i18n="trip.scores.speed_disc_text">Evaluates how consistently you maintain appropriate speeds. Frequent speeding and large speed variations reduce this score.</div>
+                                    <div class="score-detail-tip" data-i18n="trip.scores.speed_disc_tip"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>Tip: Use cruise control on highways. Keeping within 5 km/h of the limit saves significant energy.</div>
+                                </div>
+                            </div>
+                            <div class="score-row" onclick="TRIPS.toggleScoreDetail(this)">
+                                <div class="score-row-top">
+                                    <span class="score-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg></span>
+                                    <span class="score-label" data-i18n="trip.scores.efficiency">Efficiency</span>
+                                    <div class="score-bar-track"><div class="score-bar-fill" id="scoreEfficiency" style="width:0%"></div></div>
+                                    <span class="score-number" id="scoreEfficiencyVal">--</span>
+                                </div>
+                                <div class="score-detail">
+                                    <div class="score-detail-text" data-i18n="trip.scores.efficiency_text">Compares your energy consumption per km against the optimal baseline for your vehicle, route, and conditions.</div>
+                                    <div class="score-detail-tip" data-i18n="trip.scores.efficiency_tip"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>Tip: Pre-condition the cabin while plugged in. Avoid full-throttle launches from stops.</div>
+                                </div>
+                            </div>
+                            <div class="score-row" onclick="TRIPS.toggleScoreDetail(this)">
+                                <div class="score-row-top">
+                                    <span class="score-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0z"/><path d="m14.5 12.5 2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/></svg></span>
+                                    <span class="score-label" data-i18n="trip.scores.consistency">Consistency</span>
+                                    <div class="score-bar-track"><div class="score-bar-fill" id="scoreConsistency" style="width:0%"></div></div>
+                                    <span class="score-number" id="scoreConsistencyVal">--</span>
+                                </div>
+                                <div class="score-detail">
+                                    <div class="score-detail-text" data-i18n="trip.scores.consistency_text">Measures how uniform your driving style is throughout the trip. Erratic behavior (alternating aggressive and calm) lowers this score.</div>
+                                    <div class="score-detail-tip" data-i18n="trip.scores.consistency_tip"><svg class="tip-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>Tip: Pick a driving style and stick with it. Consistent habits build muscle memory for efficiency.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Delete Trip -->
+                    <button class="detail-delete-btn" id="detailDeleteBtn" onclick="TRIPS.deleteCurrentTrip()">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:18px;height:18px;" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                        <span data-i18n="trip.detail.delete_trip">Delete Trip</span>
+                    </button>
+                </div>
+
+            </div>
+        </main>
+    </div>
+
+    <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+    <div id="toastContainer" class="toast-container"></div>
+
+    <!-- Calendar Popup -->
+    <div class="calendar-popup" id="calendarPopup">
+        <div class="calendar-panel">
+            <div class="calendar-header">
+                <span class="calendar-title" id="calendarTitle">January 2026</span>
+                <div class="calendar-nav">
+                    <button type="button" onclick="TRIPS.prevMonth()" aria-label="Prev" data-i18n-attr="aria-label:notiflog.prev">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                    </button>
+                    <button type="button" onclick="TRIPS.nextMonth()" aria-label="Next" data-i18n-attr="aria-label:notiflog.next">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                    </button>
+                </div>
+            </div>
+            <div class="calendar-grid" id="calendarGrid"></div>
+            <button class="calendar-close" onclick="TRIPS.closeCalendar()" data-i18n="common.close">Close</button>
+        </div>
+    </div>
+
+    <script src="../shared/leaflet.js"></script>
+    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/pwa-init.js?v=index1"></script>
+    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/settings-hydration.js?v=1"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <script src="../shared/storage-budget.js?v=9"></script>
+    <script src="../shared/range-calendar.js?v=3"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1"></script>
+    <script>
+        // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
+        // Per-trip GPX / KML / CSV download (served on demand; no background work).
+        window.TripExport = {
+            open: function () {
+                var id = (typeof TRIPS !== 'undefined') ? TRIPS.currentTripId : null;
+                if (id == null) return;
+                function tr(k, f, vars) {
+                    var v = (window.BYD && BYD.i18n) ? BYD.i18n.t(k, vars) : null;
+                    if (v && v !== k) return v;
+                    if (vars) for (var n in vars) if (vars.hasOwnProperty(n)) f = f.split('{' + n + '}').join(String(vars[n]));
+                    return f;
+                }
+                function toast(msg, kind) { if (window.BYD && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, kind); }
+                var backdrop = document.createElement('div');
+                backdrop.className = 'modal-backdrop';
+                backdrop.style.display = 'flex';
+                var card = document.createElement('div');
+                card.className = 'modal-card';
+                card.setAttribute('role', 'dialog');
+                card.innerHTML = '<h3 class="soh-modal-title"></h3><p></p><div class="soh-modal-actions" style="flex-wrap:wrap;"></div>';
+                card.querySelector('h3').textContent = tr('trip.detail.export_title', 'Export this trip');
+                card.querySelector('p').textContent = tr('trip.detail.export_desc', 'GPX opens in maps and fitness apps, KML in Google Earth, CSV in a spreadsheet.');
+                backdrop.appendChild(card);
+                document.body.appendChild(backdrop);
+                function close() { if (backdrop.parentNode) backdrop.parentNode.removeChild(backdrop); }
+                backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
+                var actions = card.querySelector('.soh-modal-actions');
+                [['gpx', 'GPX'], ['kml', 'KML'], ['csv', 'CSV']].forEach(function (f) {
+                    var b = document.createElement('button');
+                    b.className = 'btn ' + (f[0] === 'gpx' ? 'btn-primary' : 'btn-secondary');
+                    b.textContent = f[1];
+                    b.onclick = function () {
+                        close();
+                        var path = '/api/safekeep/export/trip?id=' + encodeURIComponent(id) + '&format=' + f[0];
+                        // The app WebView drops downloads; the native bridge saves into Download/OverDrive/.
+                        if (window.AndroidBridge && typeof AndroidBridge.downloadToFile === 'function') {
+                            setTimeout(function () {
+                                var saved = '';
+                                try { saved = AndroidBridge.downloadToFile('http://127.0.0.1:8080' + path, 'trip-' + id + '.' + f[0]); } catch (e) { saved = ''; }
+                                if (saved) toast(tr('trip.detail.export_saved', 'Saved to {path}', { path: saved }), 'success');
+                                else toast(tr('trip.detail.export_failed', 'Could not save the file'), 'error');
+                            }, 0);
+                            return;
+                        }
+                        window.location.href = path;
+                    };
+                    actions.appendChild(b);
+                });
+                var c = document.createElement('button');
+                c.className = 'btn btn-secondary';
+                c.textContent = tr('common.close', 'Close');
+                c.onclick = close;
+                actions.appendChild(c);
+            }
+        };
+    </script>
+    <script>
+        function toggleSidebar() {
+            document.getElementById('sidebar').classList.toggle('open');
+            document.getElementById('sidebarOverlay').classList.toggle('show');
+        }
+        BYD.i18n.init().then(function () {
+            if (typeof BYD !== 'undefined' && BYD.core) BYD.core.init();
+            return TRIPS.init();
+        }).catch(function (error) {
+            console.error('Failed to initialize trips:', error);
+            if (BYD.utils && BYD.utils.unlockSettingsHydration) BYD.utils.unlockSettingsHydration();
+        });
+    </script>
+</body>
+</html>

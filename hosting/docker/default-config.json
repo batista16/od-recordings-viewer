@@ -1,0 +1,7 @@
+{
+  "port": 8099,
+  "sources": [{"type": "local", "name": "footage", "path": "/footage"}],
+  "data_dir": "/data",
+  "rescan_seconds": 60,
+  "use_24h": true
+}

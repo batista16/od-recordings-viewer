@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title data-i18n="remote_access.document_title">Proximity - OverDrive</title>
+    <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
+    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/remote-access.css?v=20">
+</head>
+<body>
+    <div class="app-layout">
+        <div id="app-shell-mount"></div>
+        <main class="main-content ra-page" id="remoteAccessPage">
+            <div class="mobile-header">
+                <button class="menu-toggle" type="button" onclick="toggleSidebar()" aria-label="Open menu" data-i18n-attr="aria-label:remote_access.open_menu">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+                </button>
+                <span style="font-weight:600;" data-i18n="remote_access.page_title">Proximity</span>
+                <div style="width:40px;"></div>
+            </div>
+            <header class="page-header">
+                <h1 class="page-title" data-i18n="remote_access.page_title">Proximity</h1>
+                <div class="header-actions">
+                    <div id="raBluetoothStatus" class="header-badge ra-bluetooth-status" data-state="unknown" role="status" aria-live="polite" aria-label="Car Bluetooth: Unknown" data-i18n-attr="aria-label:remote_access.bluetooth_status_initial">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg>
+                        <span data-i18n="remote_access.bluetooth_label">Bluetooth</span><strong id="raBluetoothState" data-i18n="remote_access.state_unknown">Unknown</strong>
+                    </div>
+                    <div class="header-badge ra-clock-badge">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        <span id="currentTime">--:--</span>
+                    </div>
+                </div>
+            </header>
+            <div class="page-body ra-body">
+                <div id="raError" class="ra-error" role="alert" hidden></div>
+                <section class="ra-master card" aria-labelledby="raMasterTitle">
+                    <div class="ra-master-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v9"/><path d="M7.1 5.5a8 8 0 1 0 9.8 0"/></svg>
+                    </div>
+                    <div class="ra-master-copy">
+                        <div class="ra-master-title"><h2 id="raMasterTitle" data-i18n="remote_access.master_title">Proximity access</h2><span id="raMasterBadge" class="ra-badge" data-i18n="remote_access.state_disabled">Disabled</span></div>
+                        <p id="raMasterDetail" data-i18n="remote_access.master_initial_detail">Switch on to monitor your approved phones and enabled keyfob detection. All proximity actions and monitoring stop when disabled.</p>
+                    </div>
+                    <label class="ra-switch ra-switch-master">
+                        <input type="checkbox" id="raMasterToggle" aria-label="Enable proximity access" data-i18n-attr="aria-label:remote_access.master_toggle_aria" disabled>
+                        <span class="ra-switch-track"><span class="ra-switch-thumb"></span></span>
+                    </label>
+                </section>
+                <div class="ra-view-controls">
+                    <div><strong data-i18n="remote_access.advanced_mode">Advanced mode</strong><span data-i18n="remote_access.advanced_mode_desc">Custom signal settings, calibration, and live diagnostics.</span></div>
+                    <label class="ra-switch"><input type="checkbox" id="raAdvancedMode" aria-label="Enable advanced settings" data-i18n-attr="aria-label:remote_access.advanced_mode_aria" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></label>
+                </div>
+
+                <div class="ra-dashboard">
+                    <section class="ra-hero card" aria-labelledby="raSignalTitle">
+                        <div class="ra-panel-heading">
+                            <div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_live">LIVE PROXIMITY</div><h2 id="raSignalTitle" data-i18n="remote_access.waiting_for_phone_title">Waiting for your phone</h2></div>
+                            <span class="ra-stream-state" id="raStreamState"><span></span><span id="raStreamLabel" data-i18n="remote_access.keyfob_monitoring_off">Monitoring off</span></span>
+                        </div>
+                        <div class="ra-radar" id="raRadar" data-state="disabled" data-nearby-phones="0" data-keyfob-near="false">
+                            <svg viewBox="0 0 420 260" class="ra-radar-art" role="img" aria-label="Phone and keyfob proximity illustration" data-i18n-attr="aria-label:remote_access.radar_aria">
+                                <defs><linearGradient id="raSignalLink" x1="0" x2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".12"/><stop offset="1" stop-color="currentColor" stop-opacity=".8"/></linearGradient></defs>
+                                <g class="ra-orbit-grid" fill="none">
+                                    <ellipse cx="208" cy="142" rx="176" ry="104"/>
+                                    <ellipse cx="208" cy="142" rx="132" ry="78"/>
+                                    <ellipse cx="208" cy="142" rx="88" ry="52"/>
+                                    <path d="M32 142h352M208 38v208"/>
+                                </g>
+                                <ellipse class="ra-orbit-glow" cx="208" cy="142" rx="88" ry="52" fill="none"/>
+                                <ellipse class="ra-orbit-pulse" cx="208" cy="142" rx="88" ry="52" fill="none"/>
+                                <g id="raPhoneLinks" aria-hidden="true" style="display:none"></g>
+                                <g id="raPhoneMarkers" role="group" aria-label="Nearby approved phones" data-i18n-attr="aria-label:remote_access.nearby_phones_aria" style="display:none"></g>
+                                <g id="raKeyFobLinks" aria-hidden="true" style="display:none"></g>
+                                <g id="raKeyFobMarkers" role="group" aria-label="Detected keyfob" data-i18n-attr="aria-label:remote_access.detected_keyfob_aria" style="display:none"></g>
+                            </svg>
+                            <div class="ra-vehicle-preview" id="raVehiclePreview" aria-label="Your selected vehicle model and paint" data-i18n-attr="aria-label:remote_access.vehicle_preview_aria">
+                                <img id="raVehiclePoster" alt="Your selected vehicle" data-i18n-attr="alt:remote_access.vehicle_poster_alt" hidden>
+                                <canvas id="raVehicleCanvas" width="640" height="360" aria-label="Your selected 3D vehicle model" data-i18n-attr="aria-label:remote_access.vehicle_canvas_aria" hidden></canvas>
+                                <span id="raVehiclePlaceholder" data-i18n="remote_access.vehicle_placeholder">Selected vehicle preview</span>
+                            </div>
+                            <div class="ra-radar-caption"><span id="raProximityState" data-i18n="remote_access.state_disabled">Disabled</span><span id="raProximityDetail" data-i18n="remote_access.reason_disabled">No background monitoring</span></div>
+                        </div>
+                        <div class="ra-metric-row ra-advanced">
+                            <div><span class="ra-metric-label" data-i18n="remote_access.metric_raw">Raw signal</span><span class="ra-metric-value" id="raRawValue">—</span><span class="ra-metric-unit" data-i18n="remote_access.rssi_units">RSSI units</span></div>
+                            <div><span class="ra-metric-label" data-i18n="remote_access.metric_filtered">Filtered signal</span><span class="ra-metric-value" id="raFilteredValue">—</span><span class="ra-metric-unit" id="raFilterDetail" data-i18n="remote_access.trailing_median">Trailing median</span></div>
+                            <div><span class="ra-metric-label" data-i18n="remote_access.metric_freshness">Freshness</span><span class="ra-metric-value ra-metric-text" id="raAgeValue">—</span><span class="ra-metric-unit" id="raFreshDetail" data-i18n="remote_access.no_reading">No reading</span></div>
+                        </div>
+                        <div class="ra-signal-filters ra-advanced" aria-live="polite"><span id="raArrivalDiagnostics" data-i18n="remote_access.diagnostics_unlock_initial">Unlock: waiting for fresh Near readings</span><span id="raDepartureDiagnostics" data-i18n="remote_access.diagnostics_lock_initial">Lock: waiting for signal</span></div>
+                    </section>
+                    <section class="ra-phone-card card" aria-labelledby="raPhoneTitle">
+                        <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_trusted">TRUSTED DEVICE</div><h2 id="raPhoneTitle" data-i18n="remote_access.phone_title">Choose your phone</h2></div>
+                            <svg class="ra-panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg>
+                        </div>
+                        <label class="ra-field"><span data-i18n="remote_access.live_phone">Live phone</span><select id="raDeviceSelect" disabled><option value="" data-i18n="remote_access.add_approved_phone">Add an approved phone</option></select></label>
+                        <div class="ra-device-detail"><span id="raConnectionDot" class="ra-status-dot"></span><span id="raConnectionState" data-i18n="remote_access.state_not_selected">Not selected</span><code id="raDeviceAddress" class="ra-advanced">—</code></div>
+                        <div class="ra-phone-roster" id="raPhoneRoster"></div>
+                        <div class="ra-add-phone">
+                            <label class="ra-field"><span data-i18n="remote_access.add_paired_phone">Add a paired phone</span><select id="raAddPhoneSelect" disabled><option value="" data-i18n="remote_access.loading_paired_devices">Loading paired devices…</option></select></label>
+                            <button type="button" class="btn btn-secondary" id="raAddPhoneBtn" data-i18n="remote_access.add" disabled>Add</button>
+                        </div>
+                        <p class="ra-roster-hint" data-i18n="remote_access.roster_hint">Up to 8 approved phones. Each phone has its own saved signal thresholds.</p>
+                        <button type="button" class="btn btn-secondary" id="raKeyFobOnlySetup" data-i18n="remote_access.keyfob_only_setup" aria-describedby="raKeyFobOnlyHint" disabled>Prepare keyfob-only learning mode</button>
+                        <p class="ra-radio-note" id="raKeyFobOnlyHint" data-i18n="remote_access.keyfob_only_setup_hint">On supported cars, disable every approved phone and use the physical keyfob instead. Save rules to apply. Learning mode will be on; shared Bluetooth and phone pairing stay unchanged.</p>
+                        <div class="ra-radio-note" id="raRadioNote" data-i18n="remote_access.radio_note_initial">Pair phones in the car's Bluetooth settings first. Proximity can retry approved phones while parked and keeps existing active phone connections.</div>
+                        <div class="ra-summary-line ra-advanced"><span data-i18n="remote_access.arrival_detection">Arrival detection</span><strong id="raArmedState" data-i18n="remote_access.disarmed">Disarmed</strong></div>
+                        <div class="ra-summary-line"><span data-i18n="remote_access.last_lock_result">Last lock result</span><strong id="raLockState" data-i18n="remote_access.state_unknown">Unknown</strong></div>
+                        <div class="ra-summary-line"><span data-i18n="remote_access.mode">Mode</span><strong id="raModeLabel" data-i18n="remote_access.mode_learning">Learning</strong></div>
+                        <button class="btn btn-secondary ra-refresh" type="button" id="raRefreshBtn" data-i18n="remote_access.refresh">Refresh status &amp; devices</button>
+                    </section>
+                </div>
+
+                <section class="card ra-chart-card ra-advanced" aria-labelledby="raChartTitle">
+                    <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_timeline">SIGNAL TIMELINE</div><h2 id="raChartTitle" data-i18n="remote_access.chart_title">See what your rules see</h2></div><div class="ra-chart-legend"><span data-i18n="remote_access.legend_raw"><i class="ra-legend-raw"></i>Raw</span><span data-i18n="remote_access.legend_filtered"><i class="ra-legend-filtered"></i>Filtered</span></div></div>
+                    <div class="ra-chart-wrap">
+                        <svg id="raSignalChart" viewBox="0 0 900 180" preserveAspectRatio="none" role="img" aria-labelledby="raChartTitle raChartDescription">
+                            <desc id="raChartDescription" data-i18n="remote_access.chart_description">Live raw and filtered Bluetooth values with separate arrival and departure thresholds.</desc>
+                            <defs><linearGradient id="raChartGradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".22"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+                            <g class="ra-chart-grid"><path d="M48 16h838M48 55h838M48 94h838M48 133h838M48 164h838"/></g>
+                            <path id="raChartFill" class="ra-chart-fill" d=""/>
+                            <path id="raChartRaw" class="ra-chart-raw" d=""/>
+                            <path id="raChartFiltered" class="ra-chart-filtered" d=""/>
+                            <path id="raChartNear" class="ra-chart-threshold ra-chart-near" d=""/>
+                            <path id="raChartAway" class="ra-chart-threshold ra-chart-away" d=""/>
+                            <g class="ra-chart-labels"><text id="raChartMax" x="0" y="20">5</text><text id="raChartMin" x="0" y="164">−45</text><text id="raNearLabel" x="888" y="30" text-anchor="end" data-i18n="remote_access.chart_near_label">Near</text><text id="raAwayLabel" x="888" y="135" text-anchor="end" data-i18n="remote_access.chart_away_label">Away</text></g>
+                        </svg>
+                        <div id="raChartEmpty" class="ra-chart-empty" data-i18n="remote_access.chart_enable">Enable proximity access to see live readings.</div>
+                    </div>
+                    <div class="ra-chart-footer"><span id="raChartStatus" data-i18n="remote_access.keyfob_monitoring_off">Monitoring off</span><span data-i18n="remote_access.chart_footer">Last 90 seconds · RSSI units</span></div>
+                </section>
+
+                <form id="raSettingsForm" novalidate>
+                    <div class="ra-settings-grid ra-advanced">
+                        <section class="card ra-calibration-card" aria-labelledby="raCalibrationTitle">
+                            <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_calibration">CALIBRATION</div><h2 id="raCalibrationTitle" data-i18n="remote_access.calibration_title">Learn your signal</h2></div><span class="ra-step-tag">01</span></div>
+                            <p class="ra-section-copy" data-i18n="remote_access.calibration_copy">Capture the selected phone beside the door, then farther away. Each approved phone keeps its own thresholds. Repeat with the phone in your pocket before enabling actions.</p>
+                            <div class="ra-capture-grid">
+                                <button class="ra-capture" type="button" id="raCaptureNear" disabled>
+                                    <span class="ra-capture-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 3v18M3 12h18M6 6l12 12M6 18 18 6"/><circle cx="12" cy="12" r="6"/></svg></span>
+                                    <strong data-i18n="remote_access.capture_near">Capture nearby</strong><span id="raNearCaptureValue" data-i18n="remote_access.capture_none">No saved capture</span>
+                                </button>
+                                <button class="ra-capture" type="button" id="raCaptureAway" disabled>
+                                    <span class="ra-capture-icon ra-capture-icon-away"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M5 5l3 3M16 16l3 3M5 19l3-3M16 8l3-3M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></span>
+                                    <strong data-i18n="remote_access.capture_away">Capture away</strong><span id="raAwayCaptureValue" data-i18n="remote_access.capture_none">No saved capture</span>
+                                </button>
+                            </div>
+                            <p id="raCalibrationDetail" class="ra-hint" data-i18n="remote_access.calibration_detail">Captures fill this phone's draft thresholds. Edit them as needed, then Save rules.</p>
+                        </section>
+                        <section class="card" aria-labelledby="raThresholdTitle">
+                            <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_boundaries">SIGNAL BOUNDARIES</div><h2 id="raThresholdTitle" data-i18n="remote_access.threshold_title">Separate near and away</h2></div><span class="ra-step-tag">02</span></div>
+                            <div class="ra-threshold-line"><label for="raNearThreshold"><span data-i18n="remote_access.near_threshold">Nearby threshold</span> <small data-i18n="remote_access.near_threshold_hint">Arrival at or above</small></label><div class="ra-number-wrap"><input type="number" id="raNearThreshold" min="-127" max="20" step="1" value="-12" required><span>RSSI</span></div></div>
+                            <div class="ra-threshold-line"><label for="raAwayThreshold"><span data-i18n="remote_access.away_threshold">Away threshold</span> <small data-i18n="remote_access.away_threshold_hint">Departure at or below</small></label><div class="ra-number-wrap"><input type="number" id="raAwayThreshold" min="-127" max="20" step="1" value="-24" required><span>RSSI</span></div></div>
+                            <div class="ra-boundary-visual" aria-hidden="true"><span data-i18n="remote_access.state_away_title">Away</span><i></i><span data-i18n="remote_access.hold_current_state">Hold current state</span><i></i><span data-i18n="remote_access.chart_near_label">Near</span></div>
+                            <p class="ra-hint" data-i18n="remote_access.gap_hint">The gap absorbs small signal changes. An unknown or disconnected phone never counts as departure.</p>
+                            <div class="ra-fields-two">
+                                <label class="ra-field"><span><span data-i18n="remote_access.unlock_filter_window">Unlock filter window</span> <small data-i18n="remote_access.seconds_unit">seconds</small></span><input type="number" id="raNearWindowSeconds" min="2" max="60" step="1" value="2" required></label>
+                                <label class="ra-field"><span><span data-i18n="remote_access.unlock_confirmation">Unlock confirmation</span> <small data-i18n="remote_access.seconds_unit">seconds</small></span><input type="number" id="raNearDwellSeconds" min="1" max="30" step="1" value="1" required></label>
+                            </div>
+                            <div class="ra-fast-unlock">
+                                <button type="button" class="btn btn-secondary" id="raFastUnlockDefaults" data-i18n="remote_access.fast_unlock_defaults" disabled>Use fast unlock defaults</button>
+                                <p class="ra-hint" data-i18n="remote_access.unlock_confirmation_hint">Unlock requires at least two fresh Near readings inside the filter window for the confirmation time; a single reading never unlocks. Weak readings restart confirmation. This preset restores the default unlock timings (2 s window, 1 s confirmation); Save rules to apply.</p>
+                            </div>
+                            <div class="ra-fields-two">
+                                <label class="ra-field"><span><span data-i18n="remote_access.departure_filter_window">Departure filter window</span> <small data-i18n="remote_access.seconds_unit">seconds</small></span><input type="number" id="raMedianSeconds" min="4" max="60" step="1" value="6" required></label>
+                                <label class="ra-field"><span><span data-i18n="remote_access.lock_confirmation">Lock confirmation</span> <small data-i18n="remote_access.seconds_unit">seconds</small></span><input type="number" id="raDwellSeconds" min="1" max="30" step="1" value="2" required></label>
+                            </div>
+                            <label class="ra-field ra-cooldown"><span><span data-i18n="remote_access.action_cooldown">Action cooldown</span> <small data-i18n="remote_access.seconds_unit">seconds</small></span><input type="number" id="raCooldownSeconds" min="5" max="300" step="1" value="10" required></label>
+                            <p class="ra-hint" data-i18n="remote_access.timing_defaults_hint">Defaults: 2 s unlock window, 1 s unlock confirmation, 6 s departure window, 2 s lock confirmation, 10 s cooldown. Every decision needs at least two readings in its zone. The car's confirmation runs in the background and never delays the next decision.</p>
+                            <div class="ra-fields-two">
+                                <label class="ra-field"><span><span data-i18n="remote_access.relock_grace">Relock grace after unlock</span> <small data-i18n="remote_access.seconds_unit">seconds</small></span><input type="number" id="raRelockGraceSeconds" min="3" max="30" step="1" value="10" required></label>
+                                <label class="ra-field"><span><span data-i18n="remote_access.post_lock_quiet">Keyfob quiet period after lock</span> <small data-i18n="remote_access.seconds_unit">seconds</small></span><input type="number" id="raPostLockQuietSeconds" min="3" max="30" step="1" value="10" required></label>
+                            </div>
+                            <p class="ra-hint" data-i18n="remote_access.grace_quiet_hint">After a proximity unlock, an automatic lock waits until a door opens or the relock grace passes (3–30 s). After a confirmed proximity lock, a lone keyfob detection within the quiet period (3–30 s) is not an arrival. Normal mode uses 10 s for both.</p>
+                        </section>
+                    </div>
+                    <section class="card ra-rules-card" aria-labelledby="raRulesTitle">
+                        <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_actions">SAVED ACTIONS</div><h2 id="raRulesTitle" data-i18n="remote_access.rules_title">Choose what happens</h2></div><span class="ra-step-tag">03</span></div>
+                        <label class="ra-rule ra-learning-rule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 19V5m0 14h16M7 15l4-4 4 2 5-8"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.monitor_preview">Monitor preview</strong><span data-i18n="remote_access.monitor_preview_desc">Show arrivals and departures without sending vehicle commands. Turn off to allow your enabled lock and unlock rules.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raLearningMode" checked><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <div id="raActionsLocked" class="ra-error" role="alert" data-i18n="remote_access.actions_locked_warning" hidden>Automatic lock and unlock are not available on this car (DiLink 100, BYD100F). There is no reliable way to lock it and arm its alarm automatically, so these settings are off and cannot be changed. Phone and keyfob detection still work, but Proximity presence automations do not run, and no vehicle command is sent.</div>
+                        <div class="ra-actions-grid">
+                            <label class="ra-rule">
+                                <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 9-3"/></svg></span>
+                                <span class="ra-rule-copy"><strong data-i18n="remote_access.automatic_unlock">Automatic unlock</strong><span id="raUnlockRuleDetail" data-i18n="remote_access.unlock_near_detail">Unlock when any enabled approved phone has a stable Near signal.</span></span>
+                                <span class="ra-switch"><input type="checkbox" id="raUnlockOnArrival"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                            </label>
+                            <label class="ra-rule">
+                                <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+                                <span class="ra-rule-copy"><strong data-i18n="remote_access.automatic_lock">Automatic lock</strong><span id="raLockRuleDetail" data-i18n="remote_access.lock_rule_initial">Confirmed keyfob departure takes priority when enabled. Phone-only locking requires every active phone to be freshly Away.</span></span>
+                                <span class="ra-switch"><input type="checkbox" id="raLockOnDeparture"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                            </label>
+                        </div>
+                        <div class="ra-unlock-trigger ra-advanced">
+                            <label class="ra-field"><span data-i18n="remote_access.unlock_trigger">Unlock trigger</span>
+                                <select id="raUnlockTrigger" aria-describedby="raUnlockTriggerHint" disabled>
+                                    <option value="away_to_near" data-i18n="remote_access.unlock_trigger_away_to_near">Away → Near</option>
+                                    <option value="near" data-i18n="remote_access.unlock_trigger_near" selected>When near</option>
+                                </select>
+                            </label>
+                            <p class="ra-hint" id="raUnlockTriggerHint" data-i18n="remote_access.unlock_trigger_near_hint">Unlock after a stable Near signal, including first connection or reconnection. No prior Away signal is required.</p>
+                        </div>
+                        <label class="ra-rule ra-confirm-vehicle-rule ra-advanced">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.confirm_with_vehicle">Confirm with the car's lock state</strong><span data-i18n="remote_access.confirm_with_vehicle_desc">After a proximity command is sent, read the driver-door lock state back from the car and record whether it changed. This runs in the background and never delays the next decision. Turning it off records every command as sent without checking the car and also disables the cloud fallback, which needs that check to know when it is required.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raConfirmWithVehicle" aria-label="Confirm proximity commands with the car's lock state" data-i18n-attr="aria-label:remote_access.confirm_with_vehicle_aria"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-cloud-fallback-rule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.4 2.2A3 3 0 0 0 7 18Z"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.cloud_fallback">Cloud fallback for unconfirmed commands</strong><span data-i18n="remote_access.cloud_fallback_desc">If the car does not confirm a local proximity lock or unlock command, send it through the BYD cloud as well. The safety check before the command and the confirmation after it still use the car's local state.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raCloudFallback" aria-label="Send unconfirmed proximity lock and unlock commands through the BYD cloud as well" data-i18n-attr="aria-label:remote_access.cloud_fallback_aria"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-keyfob-rule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m11.5 11.5 9 9M16 16l3-3M19 19l3-3"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.keyfob_approach">Keyfob detection</strong><span data-i18n="remote_access.keyfob_priority_approach_desc">Detect your fob while parked for automatic unlock and optional departure locking. Verified keyfob signals take priority wherever supported.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raKeyFobEnabled" aria-label="Enable keyfob approach detection" data-i18n-attr="aria-label:remote_access.keyfob_enable_aria" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-keyfob-d50f-rule" id="raKeyFobD50fRule" hidden>
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.keyfob_d50f_experiment">Experimental: keyfob detection on this head unit (D50F)</strong><span id="raKeyFobD50fDetail" data-i18n="remote_access.keyfob_d50f_experiment_desc">Tries the DiLink 100 keyfob path on this D50F head unit so you can test it and send us a Camera log. Turn this on and save, then turn on Keyfob detection above. Detection only for locking: in this experiment a missing key never locks the car, even with keyfob locking on (which only runs the key search for the log). Automatic unlock follows your unlock setting; keep Monitor preview on for the first test.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raKeyFobD50fExperiment" aria-label="Experimental: keyfob detection on this head unit (D50F)" data-i18n-attr="aria-label:remote_access.keyfob_d50f_experiment" aria-describedby="raKeyFobD50fDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-keyfob-unlock-rule ra-advanced" id="raKeyFobUnlockRule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="11" width="12" height="10" rx="2"/><path d="M9 11V7a3 3 0 0 1 5.8-1"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.keyfob_unlock_on_detection">Unlock as soon as the key is detected</strong><span id="raKeyFobUnlockDetail" data-i18n="remote_access.keyfob_unlock_on_detection_desc">Off: the car must first report the key as absent (after a lock) before a detection can unlock — slower after installs, restarts and remote power cycles.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raKeyFobUnlockNear" aria-label="Unlock as soon as the key is detected" data-i18n-attr="aria-label:remote_access.keyfob_unlock_on_detection" aria-describedby="raKeyFobUnlockDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-keyfob-lock-rule" id="raKeyFobLockRule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="6" y="11" width="12" height="10" rx="2"/><path d="M9 11V7a3 3 0 0 1 6 0v4"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.keyfob_lock">Use keyfob departure for locking</strong><span id="raKeyFobLockDetail" data-i18n="remote_access.keyfob_lock_requires_detection">Enable Keyfob detection above to use departure locking. Automatic lock must also be on.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raKeyFobLockEnabled" aria-label="Enable keyfob departure locking" data-i18n-attr="aria-label:remote_access.keyfob_lock_aria" aria-describedby="raKeyFobLockDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-lock-waits-rule ra-advanced" id="raLockWaitsForKeyRule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.lock_waits_for_key_absence">Phone locking waits for the key search</strong><span id="raLockWaitsForKeyDetail" data-i18n="remote_access.lock_waits_for_key_absence_desc">Off: phones lock as soon as every active phone is away; a key detected nearby or found inside still blocks. On: also wait until a key search confirms no key is inside. Protects against a key left in the car before its next search runs.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raLockWaitsForKeyAbsence" aria-label="Phone locking waits for the key search" data-i18n-attr="aria-label:remote_access.lock_waits_for_key_absence" aria-describedby="raLockWaitsForKeyDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-phone-priority-rule" id="raPhonePriorityRule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.phone_priority">A trusted phone takes priority over the keyfob</strong><span id="raPhonePriorityDetail" data-i18n="remote_access.phone_priority_desc">While a trusted phone is confirmed near the car, keyfob departure does not lock it. Leave this off if a phone often stays in the car: it would then stop keyfob walk-away locking.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raPhonePriority" aria-label="A trusted phone takes priority over the keyfob" data-i18n-attr="aria-label:remote_access.phone_priority" aria-describedby="raPhonePriorityDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-key-inside-rule" id="raLockWithKeyInsideRule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.5"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.lock_with_key_inside">Lock with the key left inside</strong><span id="raLockWithKeyInsideDetail" data-i18n="remote_access.lock_with_key_inside_desc">A phone departure locks the car even when the key is detected inside, without waiting for the key search. The key then cannot unlock the car until it is unlocked another way, such as a trusted phone returning or the key's own button.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raLockWithKeyInside" aria-label="Lock with the key left inside" data-i18n-attr="aria-label:remote_access.lock_with_key_inside" aria-describedby="raLockWithKeyInsideDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                         <div class="ra-keyfob-window ra-advanced">
+                             <label class="ra-field"><span data-i18n="remote_access.keyfob_lock_window">Keyfob locking window</span>
+                                 <input type="number" id="raKeyFobLockSeconds" min="5" max="300" step="5" value="5" aria-describedby="raKeyFobLockWindowHint" disabled>
+                             </label>
+                             <p class="ra-hint" id="raKeyFobLockWindowHint" data-i18n="remote_access.keyfob_lock_window_hint">Searches run every 5 seconds, or every 10 seconds when the window is a multiple of 10 seconds (5–300 seconds, in 5-second steps). With 2–3 absence results required, the results must also span the window. Normal mode uses 5 seconds.</p>
+                             <label class="ra-field"><span data-i18n="remote_access.keyfob_lock_samples">Absence results required</span>
+                                 <select id="raKeyFobLockSamples" aria-describedby="raKeyFobLockSamplesHint" disabled>
+                                     <option value="1" selected>1</option>
+                                     <option value="2">2</option>
+                                     <option value="3">3</option>
+                                 </select>
+                             </label>
+                             <p class="ra-hint" id="raKeyFobLockSamplesHint" data-i18n="remote_access.keyfob_lock_samples_hint">1 = lock at the first search that finds no key inside (fastest). 2-3 = require consecutive results; protects against a single missed read locking a key left inside.</p>
+                         </div>
+                        <div class="ra-keyfob-status" id="raKeyFobPanel" data-state="disabled" hidden>
+                            <div class="ra-keyfob-status-heading"><span data-i18n="remote_access.keyfob_signal">Keyfob signal</span><strong id="raKeyFobState" role="status" data-i18n="remote_access.keyfob_monitoring_off">Monitoring off</strong></div>
+                            <p id="raKeyFobDetail" data-i18n="remote_access.keyfob_save_first_detail">Save rules to start keyfob detection.</p>
+                            <div class="ra-keyfob-departure" id="raKeyFobDepartureRow" hidden><span data-i18n="remote_access.keyfob_departure">Departure</span><strong id="raKeyFobDeparture" data-i18n="remote_access.keyfob_departure_waiting">Waiting for departure</strong></div>
+                             <div class="ra-keyfob-departure" id="raKeyFobPresenceRow" hidden><span data-i18n="remote_access.keyfob_presence_search">Key search for locking</span><strong id="raKeyFobPresence" data-i18n="remote_access.keyfob_presence_unavailable">Waiting for a search</strong></div>
+                            <div class="ra-keyfob-diagnostics ra-advanced">
+                                <div><span data-i18n="remote_access.keyfob_mask">Last CAN mask</span><code id="raKeyFobMask">—</code></div>
+                                <div><span data-i18n="remote_access.keyfob_event_age">Last valid event</span><strong id="raKeyFobAge">—</strong></div>
+                                <div><span data-i18n="remote_access.keyfob_source">Source</span><strong id="raKeyFobSource">—</strong></div>
+                            </div>
+                        </div>
+                        <div class="ra-safe-zones" aria-labelledby="raSafeZoneTitle">
+                            <div class="ra-safe-zone-heading">
+                                <div><strong id="raSafeZoneTitle" data-i18n="remote_access.safe_zones_title">Safe zone restrictions</strong><p data-i18n="remote_access.safe_zones_copy">Pause selected automatic actions inside your chosen safe locations. Uncertain location pauses restricted actions and keeps parked Bluetooth available.</p></div>
+                                <a href="surveillance.html#detection" data-i18n="remote_access.safe_zones_manage">Manage locations ↗</a>
+                            </div>
+                            <div class="ra-actions-grid ra-safe-zone-actions">
+                                <label class="ra-rule">
+                                    <span class="ra-rule-copy"><strong data-i18n="remote_access.safe_zones_unlock">Unlock only outside safe zones</strong><span data-i18n="remote_access.safe_zones_unlock_desc">Apply to all enabled phone and keyfob unlock rules.</span></span>
+                                    <span class="ra-switch"><input type="checkbox" id="raRestrictUnlockSafeZones" aria-label="Allow automatic unlock only outside selected safe zones" data-i18n-attr="aria-label:remote_access.safe_zones_unlock_aria" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                                </label>
+                                <label class="ra-rule">
+                                    <span class="ra-rule-copy"><strong data-i18n="remote_access.safe_zones_bluetooth">Disable parked Bluetooth in safe zones</strong><span data-i18n="remote_access.safe_zones_bluetooth_desc">Default off. After a confirmed walk-away lock, or a confirmed walk-away while automatic lock is restricted to outside safe zones, turn off only Bluetooth enabled by OverDrive while the vehicle remains parked inside a selected safe zone.</span></span>
+                                    <span class="ra-switch"><input type="checkbox" id="raParkedBluetoothSafeZones" aria-label="Disable parked Bluetooth in selected safe zones" data-i18n-attr="aria-label:remote_access.safe_zones_bluetooth_aria" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                                </label>
+                                <label class="ra-rule">
+                                    <span class="ra-rule-copy"><strong data-i18n="remote_access.safe_zones_lock">Lock only outside safe zones</strong><span data-i18n="remote_access.safe_zones_lock_desc">Apply to all enabled phone and keyfob lock rules.</span></span>
+                                    <span class="ra-switch"><input type="checkbox" id="raRestrictLockSafeZones" aria-label="Allow automatic lock only outside selected safe zones" data-i18n-attr="aria-label:remote_access.safe_zones_lock_aria" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                                </label>
+                            </div>
+                            <fieldset class="ra-safe-zone-list" id="raSafeZoneList" aria-describedby="raSafeZoneListHint" tabindex="-1" disabled>
+                                <legend data-i18n="remote_access.safe_zones_selected">Selected safe locations</legend>
+                                <div id="raSafeZoneChoices"><p class="ra-hint" data-i18n="remote_access.safe_zones_loading">Loading saved locations…</p></div>
+                            </fieldset>
+                            <p class="ra-hint" id="raSafeZoneListHint" data-i18n="remote_access.safe_zones_independent" aria-live="polite">Uses saved locations independently of Surveillance switches. Save rules to apply your selection.</p>
+                            <div class="ra-safe-zone-status" id="raSafeZonePanel" data-state="disabled" role="status" aria-live="polite">
+                                <strong id="raSafeZoneState" data-i18n="remote_access.safe_zones_off">Restrictions off</strong>
+                                <span id="raSafeZoneDetail" data-i18n="remote_access.safe_zones_off_detail">Proximity follows your saved signal rules.</span>
+                            </div>
+                        </div>
+                        <label class="ra-rule ra-radio-rule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.bluetooth_shared">Keep Bluetooth on while parked</strong><span data-i18n="remote_access.bluetooth_shared_keyfob_desc">Shared with Surveillance, Automations and key bindings. Saves immediately. Turning this off stops parked phone proximity and reconnect; enabled keyfob rules remain active.</span><span data-i18n="remote_access.parked_bluetooth_audio_warning">When enabled, Bluetooth calls and media may stay connected, and wireless phone projection may remain active while parked. Phone proximity requires a live Bluetooth connection; audio and projection are not suspended separately.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raKeepBluetoothOn"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <label class="ra-rule ra-parked-audio-rule" id="raParkedPhoneAudioOffRule">
+                            <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/><path d="m2 2 20 20"/></svg></span>
+                            <span class="ra-rule-copy"><strong data-i18n="remote_access.parked_phone_audio_off">Keep calls and music on the phone while parked</strong><span id="raParkedPhoneAudioOffDetail" data-i18n="remote_access.parked_phone_audio_off_desc">Experimental. While the car is off, the Bluetooth link kept for proximity refuses call audio and disconnects media audio, so calls and music stay on your phone. Both come back when the car powers on. Some phones may still ring in the car.</span></span>
+                            <span class="ra-switch"><input type="checkbox" id="raParkedPhoneAudioOff" aria-label="Keep calls and music on the phone while parked" data-i18n-attr="aria-label:remote_access.parked_phone_audio_off" aria-describedby="raParkedPhoneAudioOffDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                        </label>
+                        <div class="ra-notification-heading"><strong data-i18n="remote_access.alerts_title">Priority action alerts</strong><span data-i18n="remote_access.alerts_desc">Notify when a proximity lock or unlock command finishes. Learning observations do not send alerts.</span></div>
+                        <div class="ra-actions-grid ra-notification-grid">
+                            <label class="ra-rule">
+                                <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></span>
+                                <span class="ra-rule-copy"><strong data-i18n="remote_access.priority_push">Priority push notification</strong><span data-i18n="remote_access.priority_push_desc">Use your saved notification channels.</span></span>
+                                <span class="ra-switch"><input type="checkbox" id="raNotifyPush"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                            </label>
+                            <label class="ra-rule">
+                                <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="m22 2-11 11"/></svg></span>
+                                <span class="ra-rule-copy"><strong data-i18n="remote_access.priority_telegram">Priority Telegram alert</strong><span data-i18n="remote_access.priority_telegram_desc">Use your configured Telegram recipients.</span></span>
+                                <span class="ra-switch"><input type="checkbox" id="raNotifyTelegram"><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
+                            </label>
+                        </div>
+                        <div class="ra-notification-links"><a href="notifications.html" data-i18n="remote_access.notification_settings_link">Notification settings ↗</a><a href="telegram.html" data-i18n="remote_access.telegram_settings_link">Telegram settings ↗</a><span data-i18n="remote_access.alerts_master_off">Master off stops proximity alerts.</span></div>
+                        <div class="ra-rule-status" id="raRuleStatus" data-i18n="remote_access.learning_note">Learning mode is on. Vehicle commands are disabled.</div>
+                        <div class="ra-save-row">
+                            <div class="ra-save-feedback">
+                                <span id="raSaveState" data-i18n="remote_access.settings_stored">Settings are stored on the vehicle.</span>
+                                <div id="raSaveError" role="alert" aria-live="assertive" aria-atomic="true" hidden></div>
+                            </div>
+                            <button class="btn btn-primary" type="submit" id="raSaveBtn" data-i18n="remote_access.save_rules" disabled>Save rules</button>
+                        </div>
+                    </section>
+                </form>
+
+                <section class="card ra-phone-card ra-advanced" aria-labelledby="raBleProbeTitle">
+                    <div class="ra-panel-heading"><div><h2 id="raBleProbeTitle" data-i18n="remote_access.ble_probe_title">Connectionless BLE signal (experimental)</h2></div></div>
+                    <p class="ra-radio-note" data-i18n="remote_access.ble_probe_fob_only_hint">Disable and save proximity monitoring, or use key-fob-only rules with every approved phone disabled. Keep the car Bluetooth radio on. On your phone, advertise a custom BLE service UUID without connecting and enter it below. These readings never lock or unlock the car; key-fob rules remain independent.</p>
+                    <div class="ra-add-phone">
+                        <label class="ra-field"><span data-i18n="remote_access.ble_probe_uuid">Advertised service UUID (128-bit)</span><input id="raBleProbeUuid" type="text" maxlength="36" autocomplete="off" spellcheck="false"></label>
+                        <button type="button" class="btn btn-secondary" id="raBleProbeBtn" data-i18n="remote_access.ble_probe_start">Scan for 5 s</button>
+                    </div>
+                    <p class="ra-radio-note"><label><input type="checkbox" id="raBleProbeRepeat"> <span data-i18n="remote_access.ble_probe_repeat">Repeat scans while this page is visible</span></label></p>
+                    <p class="ra-radio-note" id="raBleProbeResult" role="status" aria-live="polite" data-i18n="remote_access.ble_probe_idle">No scan requested.</p>
+                </section>
+
+                <section class="card ra-history-card" aria-labelledby="raHistoryTitle">
+                    <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_activity">ACTIVITY</div><h2 id="raHistoryTitle" data-i18n="remote_access.history_title">Every transition, explained</h2></div><span id="raEventCount" class="ra-badge" data-i18n="remote_access.event_count_zero">0 events</span></div>
+                    <div id="raEventList" class="ra-event-list"><div class="ra-history-empty" data-i18n="remote_access.history_empty">Detected transitions and action results will appear here.</div></div>
+                    <p class="ra-history-note" data-i18n="remote_access.history_note">Latest 40 events, newest first; no fixed time limit. Activity clears when the daemon restarts. Sent commands and confirmed lock changes are shown separately.</p>
+                </section>
+            </div>
+        </main>
+    </div>
+    <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+    <div id="toastContainer" class="toast-container"></div>
+    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <script src="../shared/remote-access.js?v=44"></script>
+    <script>
+        function toggleSidebar() {
+            var sidebar = document.getElementById('sidebar');
+            if (sidebar) sidebar.classList.toggle('open');
+            document.getElementById('sidebarOverlay').classList.toggle('show');
+        }
+        BYD.i18n.init().then(function () {
+            BYD.core.init();
+            RemoteAccess.init();
+        });
+    </script>
+</body>
+</html>

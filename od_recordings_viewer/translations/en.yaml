@@ -1,0 +1,20 @@
+configuration:
+  sources:
+    name: Footage folders
+    description: >-
+      Each entry is a name and a path inside the add-on (/media/… or /share/…) to the
+      folder that holds OverDrive's Events and Recordings folders.
+  timezone:
+    name: Car time zone
+    description: >-
+      OverDrive names files in the car's local time, for example Europe/Amsterdam.
+      Leave empty to use Home Assistant's time zone.
+  rescan_seconds:
+    name: Rescan interval
+    description: How often, in seconds, new uploads are picked up.
+  use_24h:
+    name: 24-hour clock
+    description: Use a 24-hour clock in the list and the timeline.
+  log_requests:
+    name: Log requests
+    description: Log every HTTP request (for troubleshooting).

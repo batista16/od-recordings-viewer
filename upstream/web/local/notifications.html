@@ -1,0 +1,3134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#00876C">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="../shared/app-icon-dark.webp">
+    <title data-i18n="app.notifications_title">Notifications - OverDrive</title>
+    <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
+    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
+    <!--
+      WebView detection MUST run before app-tabs.js builds the tab bar so
+      we can filter OT_TABS to the Telegram-only flow on the head unit.
+      The AndroidBridge JS interface is injected by WebViewFragment; its
+      mere presence is the canonical "we're inside the Overdrive shell"
+      signal (same approach core.js uses for locale / theme decisions).
+      Setting the class on <html> (not <body class="r-settings">) so CSS rules can style
+      pre-paint elements like <main> and <style> media queries.
+    -->
+    <script>
+        (function () {
+            if (typeof window !== 'undefined' && typeof window.AndroidBridge !== 'undefined') {
+                document.documentElement.classList.add('is-app-webview');
+            }
+        })();
+    </script>
+    <!--
+      Bottom-tab manifest for Notifications. Task-based tabs:
+        Log      — persisted notification history
+        Push     — per-device push permission + per-category toggles
+        Telegram — Two-stage Telegram alerts + tier filter (was on Surveillance)
+        Devices  — registered push subscriptions
+        Vehicle  — LHD/RHD layout + tyre pressure limits
+      Inside the head-unit WebView, Push and Devices are hidden (no tunnel
+      / wrong UA). Keep Telegram, Log, and Vehicle in OT_TABS so in-car
+      users can still reach Telegram delivery and vehicle setup.
+      The Telegram block reuses the legacy IDs (v2TelegramSendStartPing,
+      v2TelegramTierGroup, v2TelegramNotices/Alerts/Critical) so the
+      SurvSettings bindings in shared/surveillance.js keep firing.
+    -->
+    <script>
+        var __OT_LOG_TAB = { id: 'log', label: 'Log', i18n: 'notif.tab_log', svg: '<line x1="8" y1="7" x2="18" y2="7"/><line x1="8" y1="12" x2="18" y2="12"/><line x1="8" y1="17" x2="14" y2="17"/><circle cx="4.5" cy="7" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="17" r="1"/>' };
+        var __OT_ALL_TABS = [
+            __OT_LOG_TAB,
+            { id: 'push',     label: 'Push',     i18n: 'notif.tab_push',     svg: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>' },
+            { id: 'telegram', label: 'Telegram', i18n: 'notif.tab_telegram', svg: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>' },
+            { id: 'devices',  label: 'Devices',  i18n: 'notif.tab_devices',  svg: '<rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/>', readOnly: true },
+            { id: 'vehicle',  label: 'Vehicle setup', i18n: 'notif.tab_vehicle', svg: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>' }
+        ];
+        // Log + Vehicle need no tunnel; Telegram is in-car. Push / Devices drop out.
+        window.OT_TABS = (typeof window.AndroidBridge !== 'undefined')
+            ? __OT_ALL_TABS.filter(function (t) { return t.id === 'telegram' || t.id === 'log' || t.id === 'vehicle'; })
+            : __OT_ALL_TABS;
+        // Deep links use section ids (#tyreLimitsSection). Remap to #vehicle before
+        // app-tabs.js reads the hash, but remember the scroll target.
+        (function () {
+            var h = (location.hash || '').replace(/^#/, '');
+            if (h === 'driveSideSection' || h === 'tyreLimitsSection') {
+                window.__OT_NOTIF_SCROLL_TARGET = h;
+                var base = location.pathname + (location.search || '');
+                if (window.history && history.replaceState) {
+                    history.replaceState(null, '', base + '#vehicle');
+                } else {
+                    location.hash = 'vehicle';
+                }
+            }
+        })();
+    </script>
+    <script src="../shared/app-tabs.js?v=4"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="manifest" href="/manifest.json">
+    <style>
+        /* ============================================================
+           Mock layout. body.r-settings caps the measure on wide screens.
+           Each settings section is one mock group tile (icon-chip head,
+           rows inside); the Log tab is a list of tiles (below).
+           ============================================================ */
+        .notif-page-body { min-width: 0; }
+        .notif-section { margin-bottom: var(--card-gap); }
+        .notif-page-body > .notif-section:not([data-tab="log"]):not(.notif-hero) {
+            padding: 6px 0;
+            border-radius: var(--radius-tile);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+        }
+        .notif-head { display: flex; align-items: flex-start; padding: 14px 20px 8px; }
+        .notif-head-icon {
+            display: flex; flex-shrink: 0; align-items: center; justify-content: center;
+            width: 40px; height: 40px;
+            margin-right: 14px;
+            border-radius: 12px;
+            background: var(--well);
+            color: var(--on-surface-variant);
+        }
+        .notif-head-icon svg { width: 20px; height: 20px; }
+        [dir="rtl"] .notif-head-icon { margin-right: 0; margin-left: 14px; }
+        /* .setting-stack / .setting-desc only opt long descriptions into the
+           shared More / Less fold (app-shell.js); the box stays a plain block. */
+        .notif-head-text { display: block; flex: 1 1 auto; min-width: 0; padding: 0; border-bottom: 0; }
+        .notif-section h2 {
+            margin: 0;
+            color: var(--on-surface);
+            font-size: var(--fs-title); font-weight: 600; line-height: 1.25;
+            overflow-wrap: break-word;
+        }
+        .notif-section-sub {
+            margin: 2px 0 0;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label); line-height: 1.45;
+            overflow-wrap: break-word;
+        }
+        /* Caption that opens a sub-group inside a tile (Telegram tiers / delivery). */
+        .notif-subcap { position: relative; margin: 6px 0 0; padding: 14px 20px 4px; }
+        .notif-subcap::before,
+        .notif-row + .notif-row::before,
+        .device-row + .device-row::before,
+        #categoriesContainer > .notif-section + .notif-section::before {
+            content: "";
+            position: absolute; top: 0; right: 20px; left: 20px;
+            height: 1px;
+            background: var(--hairline);
+        }
+        #v2TelegramTierWarning { margin-left: 20px; margin-right: 20px; }
+        /* Inner cards sit flush inside their group tile. */
+        .notif-card { padding: 0; border: 0; border-radius: 0; background: none; }
+        /* Category sub-groups (renderCategories) inside the Categories tile. */
+        #categoriesContainer > .notif-section { position: relative; margin: 0; }
+        #categoriesContainer > .notif-section + .notif-section { margin-top: 6px; }
+        #categoriesContainer .notif-section > h2 {
+            padding: 14px 20px 2px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label); font-weight: 600;
+        }
+        /* Rows (mock .row): title + description, control at the trailing edge. */
+        .notif-row {
+            position: relative;
+            display: flex; align-items: center;
+            min-height: 64px;
+            padding: 14px 20px;
+        }
+        .notif-row-text { display: block; flex: 1 1 auto; min-width: 0; margin-right: 16px; padding: 0; border-bottom: 0; }
+        [dir="rtl"] .notif-row-text { margin-right: 0; margin-left: 16px; }
+        .notif-row-label {
+            color: var(--on-surface);
+            font-size: var(--fs-body); font-weight: 600; line-height: 1.3;
+            overflow-wrap: break-word;
+        }
+        .notif-row-note {
+            margin-top: 2px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label); line-height: 1.45;
+            overflow-wrap: break-word;
+        }
+        .notif-sev-pill {
+            position: relative;
+            display: inline-block;
+            margin-left: 8px;
+            padding: 0 8px;
+            border-radius: 8px;
+            background: var(--well-2);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption); font-weight: 700; line-height: 22px;
+            letter-spacing: 0.04em; text-transform: uppercase;
+            vertical-align: 1px;
+            cursor: help;
+        }
+        [dir="rtl"] .notif-sev-pill { margin-left: 0; margin-right: 8px; }
+        .notif-sev-pill.warn { background: var(--warning-soft); color: var(--warning); }
+        .notif-sev-pill.critical { background: var(--danger-soft); color: var(--danger); }
+        .notif-sev-pill.auto { background: var(--tertiary-soft); color: var(--tertiary); }
+        /* Tooltip is a child of the pill (anchored to it), positioned just
+           below the pill, kept narrow enough that it never covers the
+           toggle on the row's trailing edge. Triggers only on pill hover /
+           focus so casual mouse movement through the row doesn't hide it. */
+        .notif-sev-tooltip {
+            position: absolute;
+            top: calc(100% + 8px);
+            left: 0;
+            z-index: 100;
+            width: max-content;
+            max-width: 240px;
+            padding: 8px 10px;
+            border-radius: var(--radius-sm);
+            background: var(--tile-raised);
+            box-shadow: var(--tile-shadow);
+            color: var(--on-surface);
+            font-size: var(--fs-caption); font-weight: 400; line-height: 1.45;
+            letter-spacing: 0; text-transform: none;
+            white-space: normal; text-align: left;
+            opacity: 0; pointer-events: none;
+            transition: opacity var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .notif-sev-tooltip { left: auto; right: 0; text-align: right; }
+        @media (max-width: 480px) {
+            /* Anchor to the row so the tooltip never runs off a narrow screen. */
+            .notif-sev-pill { position: static; }
+            .notif-sev-tooltip,
+            [dir="rtl"] .notif-sev-tooltip { top: 100%; right: 20px; left: 20px; width: auto; max-width: none; margin-top: -6px; }
+        }
+        .notif-sev-pill:hover .notif-sev-tooltip,
+        .notif-sev-pill:focus .notif-sev-tooltip,
+        .notif-sev-pill:focus-within .notif-sev-tooltip {
+            opacity: 1;
+        }
+        /* Category switch (div role=switch) drawn like the shared M3 switch. */
+        .notif-toggle {
+            position: relative;
+            flex-shrink: 0;
+            width: 52px; height: 32px;
+            border-radius: 16px;
+            background: var(--well-2);
+            box-shadow: inset 0 0 0 2px var(--outline);
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+        }
+        .notif-toggle::before { content: ""; position: absolute; top: -8px; right: 0; bottom: -8px; left: 0; }
+        .notif-toggle::after {
+            content: "";
+            position: absolute; top: 8px; left: 8px;
+            width: 16px; height: 16px;
+            border-radius: 50%;
+            background: var(--outline);
+            transition: left var(--duration-fast) var(--easing-standard), top var(--duration-fast) var(--easing-standard), width var(--duration-fast) var(--easing-standard), height var(--duration-fast) var(--easing-standard);
+        }
+        .notif-toggle.on { background: var(--primary); box-shadow: none; }
+        .notif-toggle.on::after {
+            top: 4px; left: 24px;
+            width: 24px; height: 24px;
+            background: var(--on-primary) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235DDBB6' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+        }
+        :root[data-theme="light"] .notif-toggle.on::after {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23007A62' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+        }
+        [dir="rtl"] .notif-toggle::after { left: auto; right: 8px; }
+        [dir="rtl"] .notif-toggle.on::after { left: auto; right: 24px; }
+        /* Inactive toggle — push isn't enabled on this device so the
+           per-category preference is moot. Show as visibly disabled and
+           ignore clicks. */
+        .notif-toggle.inactive {
+            opacity: 0.38;
+            cursor: not-allowed;
+            pointer-events: none;
+        }
+        .notif-toggle.inactive.on { background: var(--well-2); box-shadow: inset 0 0 0 2px var(--outline); }
+        .notif-toggle.inactive.on::after { top: 8px; left: 8px; width: 16px; height: 16px; background: var(--outline); }
+        [dir="rtl"] .notif-toggle.inactive.on::after { left: auto; right: 8px; }
+        /* Pill buttons: tonal by default, filled primary for the main action. */
+        .notif-btn {
+            display: inline-flex; align-items: center; justify-content: center;
+            min-height: 40px;
+            padding: 8px 20px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--well-2);
+            color: var(--on-surface);
+            font-family: inherit; font-size: var(--fs-label); font-weight: 600; line-height: 1.2;
+            text-align: center;
+            cursor: pointer;
+        }
+        #enableBtn, #tyreLimitsSave { background: var(--primary); color: var(--on-primary); }
+        .notif-btn.danger { background: var(--danger-soft); color: var(--danger); }
+        .notif-btn.disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+        /* Segmented control (mock .seg). Chrome-58 safe: sibling margins. */
+        .notif-seg {
+            display: flex; width: 100%;
+            padding: 3px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--well);
+        }
+        .notif-seg-btn {
+            flex: 1 1 0; min-width: 0;
+            min-height: 38px;
+            padding: 6px 12px;
+            border: 0; border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--on-surface-variant);
+            font-family: inherit; font-size: var(--fs-label); font-weight: 600; line-height: 1.2;
+            overflow-wrap: break-word;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        .notif-seg-btn + .notif-seg-btn { margin-left: 2px; }
+        [dir="rtl"] .notif-seg-btn + .notif-seg-btn { margin-left: 0; margin-right: 2px; }
+        .notif-seg-btn[aria-checked="true"] { background: var(--secondary-container); color: var(--on-secondary-container); }
+        @media (hover: hover) {
+            .notif-seg-btn:hover { color: var(--on-surface); }
+            .notif-seg-btn[aria-checked="true"]:hover { color: var(--on-secondary-container); }
+        }
+        .notif-seg.disabled { opacity: 0.45; pointer-events: none; }
+        .notif-seg-hint { margin-top: 10px; color: var(--on-surface-variant); font-size: var(--fs-label); }
+        #minSeverityCard { padding: 4px 20px 16px; }
+        /* Compact variant: sits inline at the trailing edge of a .notif-row
+           (like .notif-range does) instead of spanning the card. */
+        .notif-seg-compact { display: inline-flex; flex-shrink: 0; width: auto; }
+        .notif-seg-compact .notif-seg-btn { flex: 0 0 auto; padding: 6px 14px; }
+        .notif-status {
+            margin: 0 0 var(--card-gap);
+            padding: 12px 16px;
+            border-radius: var(--radius-md);
+            font-size: var(--fs-label); line-height: 1.5;
+            overflow-wrap: break-word;
+        }
+        .notif-status.ok    { background: var(--primary-soft); color: var(--primary); }
+        .notif-status.warn  { background: var(--warning-soft); color: var(--warning); }
+        .notif-status.error { background: var(--danger-soft); color: var(--danger); }
+        .notif-status code {
+            padding: 2px 6px;
+            border-radius: var(--radius-xs);
+            background: var(--well-2);
+            font-family: var(--family-mono, monospace); font-size: var(--fs-caption);
+        }
+        /* Push delivery: the existing status card styled as the summary tile in
+           place (it stays in the Push tab). Identity icon; state readout below. */
+        .r-hero.notif-hero {
+            grid-template-columns: auto minmax(0, 1fr);
+            grid-row-gap: 16px;
+            margin-bottom: var(--card-gap);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+        }
+        .notif-hero > .r-hero-icon { background: var(--primary-soft); color: var(--primary); }
+        .notif-hero .r-hero-title { font-size: var(--fs-headline); font-weight: 700; line-height: 1.2; }
+        .notif-hero > .notif-status,
+        .notif-hero > .notif-card { grid-column: 1 / -1; margin: 0; }
+        .notif-permission-row { display: block; }
+        .notif-permission-state {
+            display: flex; align-items: center;
+            min-height: 48px;
+            padding: 12px 14px;
+            border-radius: var(--radius-md);
+            background: var(--well);
+            color: var(--on-surface);
+            font-size: var(--fs-body); font-weight: 600; line-height: 1.35;
+            overflow-wrap: break-word;
+        }
+        .notif-permission-state::before {
+            content: "";
+            flex-shrink: 0;
+            width: 10px; height: 10px;
+            margin-right: 12px;
+            border-radius: 50%;
+            background: var(--on-surface-variant);
+        }
+        [dir="rtl"] .notif-permission-state::before { margin-right: 0; margin-left: 12px; }
+        .notif-permission-row.granted .notif-permission-state::before { background: var(--primary); }
+        .notif-permission-row.denied .notif-permission-state::before  { background: var(--danger); }
+        .notif-permission-row.default .notif-permission-state::before { background: var(--warning); }
+        .notif-action-row { display: flex; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+        .notif-action-row > .notif-btn { margin: 8px 8px 0 0; }
+        [dir="rtl"] .notif-action-row > .notif-btn { margin: 8px 0 0 8px; }
+        .device-row { position: relative; padding: 14px 20px; }
+        .device-row-top { display: flex; align-items: center; justify-content: space-between; }
+        .device-row-top > div { flex: 1 1 auto; min-width: 0; overflow-wrap: break-word; word-break: break-word; }
+        .device-row-top > .notif-btn { flex-shrink: 0; margin-left: 12px; }
+        [dir="rtl"] .device-row-top > .notif-btn { margin-left: 0; margin-right: 12px; }
+        .device-row-label { color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; line-height: 1.3; }
+        .device-row-meta { margin-top: 2px; color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        /* "(this device)" tag — small tonal chip inline with the device label
+           so the user can identify the row corresponding to the current
+           browser before clicking Remove. */
+        .device-row-self {
+            display: inline-block;
+            margin-left: 8px;
+            padding: 0 8px;
+            border-radius: var(--radius-full);
+            background: var(--well-2);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption); font-weight: 600; line-height: 20px;
+            letter-spacing: 0.04em; text-transform: uppercase;
+            vertical-align: 1px;
+        }
+        [dir="rtl"] .device-row-self { margin-left: 0; margin-right: 8px; }
+        @media (max-width: 480px) {
+            .device-row-top { flex-wrap: wrap; }
+            .device-row-top > div { flex-basis: 100%; }
+            .device-row-top > .notif-btn,
+            [dir="rtl"] .device-row-top > .notif-btn { margin: 10px 0 0; }
+        }
+        .empty-state {
+            padding: 24px 20px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+            text-align: center;
+        }
+
+        /* ============================================================
+           TYRE PRESSURE LIMITS
+           Numeric min/max entry per axle. Reuses the .notif-row grid so the
+           card lines up with the LHD/RHD picker directly above it. The two
+           inputs sit in a fixed-width group on the row's right edge, where
+           every other row in this page puts its control.
+           ============================================================ */
+        .notif-range { display: flex; flex-shrink: 0; align-items: center; }
+        .notif-range > * + * { margin-left: 6px; }
+        [dir="rtl"] .notif-range > * + * { margin-left: 0; margin-right: 6px; }
+        .notif-num {
+            width: 76px; height: 44px;
+            padding: 0 8px;
+            border: 1px solid var(--outline-variant);
+            border-radius: var(--radius-sm);
+            background: var(--well);
+            color: var(--on-surface);
+            font-family: var(--family-mono, monospace);
+            font-size: var(--fs-label); text-align: center;
+            /* Chrome 58 in the head-unit WebView still paints spinners on
+               number inputs; they'd overlap the field. */
+            -moz-appearance: textfield;
+        }
+        .notif-num::-webkit-outer-spin-button,
+        .notif-num::-webkit-inner-spin-button {
+            -webkit-appearance: none; margin: 0;
+        }
+        .notif-num:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 1px var(--primary);
+        }
+        /* Server rejected the value, or it fails the local sanity check. */
+        .notif-num.invalid {
+            border-color: var(--danger);
+            box-shadow: 0 0 0 1px var(--danger);
+        }
+        .notif-range-sep { color: var(--on-surface-variant); font-size: var(--fs-label); }
+        .notif-num-unit { min-width: 26px; color: var(--on-surface-variant); font-size: var(--fs-caption); text-align: left; }
+        [dir="rtl"] .notif-num-unit { text-align: right; }
+        .notif-card-actions {
+            display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+            padding: 8px 20px 14px;
+        }
+        .notif-card-actions > .notif-btn { margin: 6px 0 0 8px; }
+        [dir="rtl"] .notif-card-actions > .notif-btn { margin: 6px 8px 0 0; }
+        .notif-card-actions .notif-hint {
+            flex: 1 1 200px; min-width: 0;
+            margin: 6px auto 0 0;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+            overflow-wrap: break-word;
+        }
+        .notif-card-actions .notif-hint:empty { display: none; }
+        [dir="rtl"] .notif-card-actions .notif-hint { margin: 6px 0 0 auto; }
+        @media (max-width: 599px) {
+            /* Stack the control under the label so the inputs keep their
+               tap targets on phones and the head-unit portrait layout. */
+            #tyreLimitsCard .notif-row { flex-wrap: wrap; }
+            #tyreLimitsCard .notif-row-text,
+            [dir="rtl"] #tyreLimitsCard .notif-row-text { flex-basis: 100%; margin: 0; }
+            #tyreLimitsCard .notif-range,
+            #tyreLimitsCard .notif-seg-compact { margin-top: 12px; }
+        }
+
+        /* ============================================================
+           In-app WebView adaptations
+           ------------------------------------------------------------
+           When loaded inside the Overdrive Android shell (signaled by
+           html.is-app-webview), Web Push is unreachable (the head unit
+           can't satisfy the secure-origin requirement and the on-device
+           browser is the wrong UA for the Devices list). Hide both
+           sections completely. The OT_TABS filter above keeps them out
+           of the bottom-tab bar; this rule covers the section bodies in
+           case the page paints before app-tabs.js gates display.
+           ============================================================ */
+        html.is-app-webview .notif-section[data-tab="push"],
+        html.is-app-webview .notif-section[data-tab="devices"] {
+            display: none !important;
+        }
+
+        /* Toast container collides with the WebView bottom-tabs (which sit
+           at z-index 400 and occupy the bottom 68px). Lift the toast above
+           that strip and raise z-index over every overlay so the
+           "Preferences saved" confirmation is actually visible after the
+           tier toggles save. The shared rule (.toast-container in
+           shared/styles.css) keeps a 24px bottom for non-tabbed pages. */
+        html.is-app-webview .toast-container {
+            bottom: calc(88px + var(--safe-bottom, 0px)) !important;
+            z-index: 600 !important;
+        }
+
+        /* The default toast hide animation in core.js references a keyframe
+           name (slideIn) that doesn't exist in styles.css — only slideUp
+           does. On Chrome 58 the malformed animation drops the toast off
+           screen before it ever paints. Define slideIn here so the toast
+           plays a real animation in both directions. Scoped to the page
+           so we don't disturb other pages until they migrate. */
+        @keyframes slideIn {
+            from { opacity: 0; transform: translate(-50%, 10px); }
+            to   { opacity: 1; transform: translate(-50%, 0); }
+        }
+
+        /* Severity status dots next to the tier toggle labels need the same
+           inline-block + vertical-align treatment that .info-icon uses on
+           telegram.html — without it Chrome 58 drops them onto the text
+           baseline (clipping the bottom half) and the gap between the dot
+           and the label collapses to nothing. The label container is a
+           flex row with gap:8px, but flex `gap` is unreliable on the
+           Android System WebView 58 so we fall back to margin. */
+        .notif-row-label .status-dot {
+            display: inline-block;
+            width: 10px; height: 10px;
+            margin-right: 8px;
+            border-radius: 50%;
+            vertical-align: 1px;
+        }
+        [dir="rtl"] .notif-row-label .status-dot { margin-right: 0; margin-left: 8px; }
+        .notif-row-label .info-icon {
+            display: inline-block;
+            width: 14px; height: 14px;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+        [dir="rtl"] .notif-row-label .info-icon { margin-right: 0; margin-left: 6px; }
+
+        /* Vehicle layout: LHD / RHD as mock choice cards (2-up, 1 column on
+           phones). The whole card is the hit target — the delegated handler
+           walks up to the closest [data-side]. paint() only flags the radio
+           (.on), so the selected card look is the radio's ::before stretched
+           over the card: the radio stays unpositioned, the row is the
+           positioned ancestor and its own stacking context (z-index 0), so
+           the overlay paints above the card fill and below its text. */
+        #driveSideCard {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-gap: 10px;
+            gap: 10px;
+            padding: 4px 20px 16px;
+        }
+        @media (max-width: 599px) {
+            #driveSideCard { grid-template-columns: minmax(0, 1fr); }
+        }
+        #driveSideCard .notif-row {
+            z-index: 0;
+            align-items: flex-start;
+            min-height: 0;
+            padding: 14px;
+            border-radius: var(--radius-md);
+            background: var(--well);
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+        }
+        #driveSideCard .notif-row + .notif-row::before { display: none; }
+        #driveSideCard .notif-row-text { margin-right: 12px; }
+        [dir="rtl"] #driveSideCard .notif-row-text { margin-right: 0; margin-left: 12px; }
+        /* Material 3 radio (mock .choice-radio): ring off, thick ring on. */
+        .notif-radio {
+            flex-shrink: 0;
+            width: 20px; height: 20px;
+            margin-top: 1px;
+            border-radius: 50%;
+            box-shadow: inset 0 0 0 2px var(--outline);
+            cursor: pointer;
+            transition: box-shadow var(--duration-fast) var(--easing-standard);
+        }
+        /* Pair :focus + :focus-visible — Chrome 58 (Android System WebView on
+           the BYD head unit) added :focus-visible only in v86, so a rule
+           targeting :focus-visible alone gets dropped at parse and the
+           keyboard ring never paints inside the WebView. Modern browsers
+           respect both, with :focus-visible's tighter "only on keyboard
+           focus" semantics taking precedence. */
+        .notif-radio:focus,
+        .notif-radio:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 3px;
+        }
+        .notif-radio.on { box-shadow: inset 0 0 0 6px var(--primary); }
+        .notif-radio.on::before {
+            content: "";
+            position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+            z-index: -1;
+            border-radius: var(--radius-md);
+            background: var(--primary-soft);
+            box-shadow: inset 0 0 0 2px var(--primary);
+            pointer-events: none;
+        }
+        .notif-radio.disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+        }
+        @media (hover: hover) {
+            #driveSideCard .notif-row:hover { background-color: var(--well-2); }
+            #driveSideCard .notif-row:hover .notif-radio:not(.on) { box-shadow: inset 0 0 0 2px var(--primary); }
+        }
+
+        /* ============================================================
+           NOTIFICATION LOG TAB (data-tab="log")
+           Mock list: filter chips, a summary line with the select / clear
+           actions, then the tiles. Filter + calendar sheets ported from
+           charging.html, event-style pagination. Chrome-58 safe: no flex
+           gap (sibling margins), no inset, explicit calendar-day height.
+           ============================================================ */
+        .nl-wrap { max-width: 100%; }
+
+        /* ---- Summary line: count (start) + icon actions (end) ---- */
+        .nl-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+        .nl-count { flex: 1 1 auto; min-width: 0; color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 600; letter-spacing: 0; overflow-wrap: break-word; }
+        .nl-actions { display: flex; flex: 0 0 auto; margin-left: 12px; }
+        [dir="rtl"] .nl-actions { margin-left: 0; margin-right: 12px; }
+        .nl-actions > * + * { margin-left: 8px; }
+        [dir="rtl"] .nl-actions > * + * { margin-left: 0; margin-right: 8px; }
+        .nl-icon-btn {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 44px; height: 44px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--well);
+            color: var(--on-surface-variant);
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+            -webkit-tap-highlight-color: transparent;
+        }
+        .nl-icon-btn svg { width: 20px; height: 20px; }
+        .nl-icon-btn.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+        @media (hover: hover) {
+            .nl-icon-btn:hover { background: var(--well-2); color: var(--on-surface); }
+            .nl-icon-btn.active:hover { background: var(--secondary-container); color: var(--on-secondary-container); }
+            .nl-icon-btn.danger:hover { background: var(--danger-soft); color: var(--danger); }
+        }
+
+        /* ---- Filter chips (mock .fchips): the row wraps, labels never clip ---- */
+        .nl-filterbar { display: flex; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+        .nl-fchip {
+            display: inline-flex; align-items: center;
+            min-width: 0; max-width: 100%;
+            min-height: 40px;
+            margin: 0 8px 8px 0;
+            padding: 0 12px;
+            border: 0; border-radius: 12px;
+            background: transparent;
+            box-shadow: inset 0 0 0 1px var(--outline-variant);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label); font-weight: 600;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard), box-shadow var(--duration-fast) var(--easing-standard);
+            -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+        }
+        [dir="rtl"] .nl-fchip { margin: 0 0 8px 8px; }
+        .nl-fchip > svg:first-child { flex: 0 0 auto; width: 18px; height: 18px; margin-right: 8px; }
+        [dir="rtl"] .nl-fchip > svg:first-child { margin-right: 0; margin-left: 8px; }
+        .nl-fchip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .nl-fchip-caret { flex: 0 0 auto; width: 16px; height: 16px; margin-left: 6px; transition: transform var(--duration-fast) var(--easing-standard); }
+        [dir="rtl"] .nl-fchip-caret { margin-left: 0; margin-right: 6px; }
+        .nl-fchip.is-active { background: var(--secondary-container); color: var(--on-secondary-container); box-shadow: none; }
+        .nl-fchip.is-open .nl-fchip-caret { transform: rotate(180deg); }
+        .nl-fchip-reset { justify-content: center; width: 40px; padding: 0; }
+        .nl-fchip-reset > svg:first-child,
+        [dir="rtl"] .nl-fchip-reset > svg:first-child { margin: 0; }
+        @media (hover: hover) {
+            .nl-fchip:hover { color: var(--on-surface); box-shadow: inset 0 0 0 1px var(--outline); }
+            .nl-fchip.is-active:hover { color: var(--on-secondary-container); box-shadow: none; }
+        }
+
+        /* ---- Filter menu bottom-sheet (reuses .calendar-popup overlay) ---- */
+        .nl-menu-header { display: flex; align-items: center; justify-content: space-between; }
+        .nl-menu-title { min-width: 0; color: var(--on-surface); font-size: var(--fs-title); font-weight: 600; overflow-wrap: break-word; }
+        .nl-menu-close {
+            display: flex; flex-shrink: 0; align-items: center; justify-content: center;
+            width: 40px; height: 40px;
+            margin-left: 12px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--well);
+            color: var(--on-surface-variant);
+            cursor: pointer;
+        }
+        [dir="rtl"] .nl-menu-close { margin-left: 0; margin-right: 12px; }
+        .nl-menu-close svg { width: 18px; height: 18px; }
+        .nl-menu-list { display: flex; flex-direction: column; }
+        .nl-menu-item {
+            display: flex; align-items: center;
+            min-height: 48px;
+            padding: 10px 14px;
+            border: 0; border-radius: var(--radius-md);
+            background: transparent;
+            color: var(--on-surface);
+            font-size: var(--fs-body); font-weight: 500; text-align: left;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+            -webkit-tap-highlight-color: transparent;
+        }
+        [dir="rtl"] .nl-menu-item { text-align: right; }
+        .nl-menu-item + .nl-menu-item { margin-top: 2px; }
+        .nl-menu-item .nl-menu-dot { flex: 0 0 auto; width: 10px; height: 10px; margin-right: 12px; border-radius: 50%; background: var(--on-surface-variant); }
+        [dir="rtl"] .nl-menu-item .nl-menu-dot { margin-right: 0; margin-left: 12px; }
+        .nl-menu-item .nl-menu-check { flex: 0 0 auto; width: 18px; height: 18px; margin-left: auto; opacity: 0; }
+        [dir="rtl"] .nl-menu-item .nl-menu-check { margin-left: 0; margin-right: auto; }
+        .nl-menu-item.selected { background: var(--secondary-container); color: var(--on-secondary-container); font-weight: 600; }
+        .nl-menu-item.selected .nl-menu-check { opacity: 1; }
+        .nl-menu-dot.sev-critical { background: var(--danger); }
+        .nl-menu-dot.sev-warn { background: var(--warning); }
+        .nl-menu-dot.sev-info { background: var(--tertiary); }
+        @media (hover: hover) {
+            .nl-menu-item:hover { background: var(--well); }
+            .nl-menu-item.selected:hover { background: var(--secondary-container); }
+        }
+
+        /* ---- Bottom sheet + range calendar (ported from charging) ---- */
+        .calendar-popup { position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 500; display: none; align-items: flex-end; justify-content: center; background: var(--panel-overlay-bg-deep); }
+        @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+            .calendar-popup { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+        }
+        .calendar-popup.active { display: flex; }
+        .calendar-panel {
+            display: flex; flex-direction: column;
+            width: 100%; max-width: 100%; max-height: 85vh;
+            overflow-y: auto;
+            padding: 20px;
+            padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+            border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+            background: var(--tile-raised);
+            box-shadow: var(--tile-shadow);
+            animation: nlSlideUp var(--duration-long) var(--easing-emphasized);
+        }
+        .calendar-panel > * + * { margin-top: 16px; }
+        @keyframes nlSlideUp { from { transform: translateY(100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        @media (min-width: 480px) {
+            .calendar-popup { align-items: center; padding: 20px; }
+            .calendar-panel { max-width: 360px; max-height: calc(100vh - 40px); padding-bottom: 20px; border-radius: var(--radius-xl); animation: nlPopIn var(--duration-med) var(--easing-standard); }
+        }
+        @keyframes nlPopIn { from { transform: scale(.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        .calendar-header { display: flex; justify-content: space-between; align-items: center; }
+        .calendar-title { min-width: 0; color: var(--on-surface); font-size: var(--fs-title); font-weight: 600; }
+        .calendar-nav { display: flex; flex-shrink: 0; }
+        .calendar-nav button + button { margin-left: 8px; }
+        [dir="rtl"] .calendar-nav button + button { margin-left: 0; margin-right: 8px; }
+        .calendar-nav button {
+            display: flex; align-items: center; justify-content: center;
+            width: 40px; height: 40px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--well);
+            color: var(--on-surface-variant);
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        /* Prev / next chevrons point along the reading direction. */
+        [dir="rtl"] .calendar-nav svg,
+        [dir="rtl"] .pagination-btn svg { transform: scaleX(-1); }
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-gap: 4px; gap: 4px; }
+        .calendar-weekday { padding: 8px 0; color: var(--on-surface-variant); font-size: var(--fs-caption); font-weight: 600; text-align: center; text-transform: uppercase; }
+        .calendar-day {
+            position: relative;
+            display: flex; align-items: center; justify-content: center;
+            height: 40px; min-height: 40px;
+            border-radius: var(--radius-sm);
+            color: var(--on-surface);
+            font-size: var(--fs-label); font-weight: 500;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard);
+            -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+        }
+        .calendar-day:active { background: var(--well-2); }
+        .calendar-day.other-month { color: var(--on-surface-variant); opacity: .5; }
+        .calendar-day.today { background: var(--well-2); font-weight: 700; }
+        .calendar-day.in-range { background: var(--primary-soft); color: var(--on-surface); }
+        .calendar-day.selected { background: var(--primary); color: var(--on-primary); }
+        .calendar-day.disabled { opacity: .3; cursor: not-allowed; pointer-events: none; }
+        @media (hover: hover) {
+            .calendar-nav button:hover { background: var(--well-2); color: var(--on-surface); }
+            .calendar-day:hover { background: var(--well); }
+            .calendar-day.today:hover { background: var(--well-2); }
+            .calendar-day.in-range:hover { background: var(--primary-soft); }
+            .calendar-day.selected:hover { background: var(--primary); }
+        }
+
+        /* ---- Date sheet: presets as a segmented row + inline range calendar ---- */
+        .nl-date-presets { display: flex; margin-bottom: 4px; padding: 3px; border-radius: var(--radius-full); background: var(--well); }
+        .nl-date-presets > * + * { margin-left: 2px; }
+        [dir="rtl"] .nl-date-presets > * + * { margin-left: 0; margin-right: 2px; }
+        .nl-date-preset {
+            flex: 1 1 0; min-width: 0;
+            min-height: 38px;
+            padding: 4px 8px;
+            border: 0; border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label); font-weight: 600; line-height: 1.2;
+            overflow-wrap: break-word;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+            -webkit-tap-highlight-color: transparent;
+        }
+        .nl-date-preset.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+        @media (hover: hover) {
+            .nl-date-preset:hover { color: var(--on-surface); }
+            .nl-date-preset.active:hover { color: var(--on-secondary-container); }
+        }
+        .nl-date-divider { display: flex; align-items: center; color: var(--on-surface-variant); font-size: var(--fs-caption); font-weight: 700; letter-spacing: .04em; text-align: center; text-transform: uppercase; }
+        .nl-date-divider::before, .nl-date-divider::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--hairline); }
+        .nl-date-divider span { padding: 0 10px; }
+        .nl-date-summary { padding: 6px 0; color: var(--on-surface); font-size: var(--fs-label); font-weight: 600; text-align: center; }
+        .nl-date-apply { width: 100%; min-height: 48px; }
+        .nl-date-apply:disabled { opacity: .45; cursor: not-allowed; }
+
+        /* Bulk-select bar (select mode). Sticks just under the page header and
+           the sticky section tabs instead of sliding beneath them. */
+        .nl-bulk-bar {
+            display: none; flex-wrap: wrap; align-items: center; justify-content: space-between;
+            position: -webkit-sticky; position: sticky;
+            top: calc(var(--page-header-h, 64px) + var(--tabs-h, 0px) + 16px);
+            z-index: 6;
+            margin-bottom: 10px;
+            padding: 8px 8px 8px 16px;
+            border-radius: var(--radius-lg);
+            background: var(--tile-raised);
+            box-shadow: var(--tile-shadow);
+        }
+        [dir="rtl"] .nl-bulk-bar { padding: 8px 16px 8px 8px; }
+        :root[data-app-shell="1"] .nl-bulk-bar { top: calc(var(--tabs-h, 64px) + 16px); }
+        .nl-bulk-left { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+        .nl-bulk-left > * + * { margin-left: 8px; }
+        [dir="rtl"] .nl-bulk-left > * + * { margin-left: 0; margin-right: 8px; }
+        .nl-bulk-count { color: var(--on-surface); font-size: var(--fs-label); font-weight: 600; }
+        .nl-bulk-link {
+            min-height: 40px;
+            padding: 0 12px;
+            border: 0; border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--primary);
+            font-size: var(--fs-label); font-weight: 600;
+            cursor: pointer;
+        }
+        @media (hover: hover) {
+            .nl-bulk-link:hover { background: var(--primary-soft); }
+        }
+
+        /* ---- List tiles (mock .item) ---- */
+        #nlList { display: flex; flex-direction: column; }
+        #nlList > * + * { margin-top: 10px; }
+        .nl-card {
+            position: relative;
+            display: flex; align-items: flex-start;
+            min-height: 72px;
+            padding: 14px 12px 14px 14px;
+            border: 0; border-radius: var(--radius-lg);
+            background: var(--tile);
+            box-shadow: var(--tile-shadow);
+            transition: background-color var(--duration-fast) var(--easing-standard), transform var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .nl-card { padding: 14px 14px 14px 12px; }
+        .nl-card > * + * { margin-left: 12px; }
+        [dir="rtl"] .nl-card > * + * { margin-left: 0; margin-right: 12px; }
+        .nl-card.nl-clickable { cursor: pointer; }
+        .nl-card.nl-clickable:active { transform: scale(.99); }
+        @media (hover: hover) {
+            .nl-card.nl-clickable:hover { background-color: var(--tile-raised); }
+        }
+        /* Severity accent: a bar on the leading edge (the pill carries the word). */
+        .nl-card.sev-warn::before,
+        .nl-card.sev-critical::before {
+            content: "";
+            position: absolute; top: 14px; bottom: 14px; left: 0;
+            width: 3px;
+            border-radius: 0 3px 3px 0;
+            background: var(--warning);
+        }
+        .nl-card.sev-critical::before { background: var(--danger); }
+        [dir="rtl"] .nl-card.sev-warn::before,
+        [dir="rtl"] .nl-card.sev-critical::before { left: auto; right: 0; border-radius: 3px 0 0 3px; }
+
+        .nl-icon { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; background: var(--well); color: var(--on-surface-variant); }
+        .nl-icon svg { width: 20px; height: 20px; }
+        .nl-icon.sev-info { background: var(--tertiary-soft); color: var(--tertiary); }
+        .nl-icon.sev-warn { background: var(--warning-soft); color: var(--warning); }
+        .nl-icon.sev-critical { background: var(--danger-soft); color: var(--danger); }
+
+        .nl-thumb { flex: 0 0 auto; width: 64px; height: 48px; overflow: hidden; border-radius: var(--radius-sm); background: var(--well); }
+        .nl-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+        .nl-body { flex: 1 1 auto; min-width: 0; }
+        .nl-line1 { display: flex; align-items: center; min-height: 22px; }
+        .nl-title { min-width: 0; overflow: hidden; color: var(--on-surface); font-size: var(--fs-body); font-weight: 700; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+        .nl-jump { flex: 0 0 auto; margin-left: 8px; color: var(--on-surface-variant); }
+        [dir="rtl"] .nl-jump { margin-left: 0; margin-right: 8px; }
+        .nl-jump svg { width: 16px; height: 16px; vertical-align: middle; }
+        .nl-text { display: -webkit-box; margin-top: 2px; overflow: hidden; color: var(--on-surface-variant); font-size: var(--fs-label); line-height: 1.45; text-overflow: ellipsis; overflow-wrap: break-word; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+        .nl-meta { display: flex; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+        .nl-meta > * { margin-top: 4px; margin-right: 8px; }
+        [dir="rtl"] .nl-meta > * { margin-right: 0; margin-left: 8px; }
+        .nl-time { margin-left: auto; margin-right: 0; color: var(--on-surface-variant); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
+        [dir="rtl"] .nl-time { margin-left: 0; margin-right: auto; }
+
+        .nl-sev-pill { padding: 0 8px; border-radius: 8px; font-size: var(--fs-caption); font-weight: 700; line-height: 22px; letter-spacing: .04em; text-transform: uppercase; }
+        .nl-sev-pill.sev-info { background: var(--tertiary-soft); color: var(--tertiary); }
+        .nl-sev-pill.sev-warn { background: var(--warning-soft); color: var(--warning); }
+        .nl-sev-pill.sev-critical { background: var(--danger-soft); color: var(--danger); }
+        .nl-group-pill { padding: 0 8px; border-radius: 8px; background: var(--well-2); color: var(--on-surface-variant); font-size: var(--fs-caption); font-weight: 600; line-height: 22px; }
+        .nl-place { min-width: 0; color: var(--on-surface-variant); font-size: var(--fs-caption); overflow-wrap: break-word; }
+        .nl-chip { padding: 0 8px; border-radius: 8px; background: var(--well-2); color: var(--on-surface-variant); font-size: var(--fs-caption); font-weight: 600; line-height: 22px; }
+        .nl-chip.prox-veryclose { background: var(--danger-soft); color: var(--danger); }
+        .nl-chip.prox-close { background: var(--warning-soft); color: var(--warning); }
+
+        .nl-del {
+            display: flex; flex: 0 0 auto; align-items: center; justify-content: center;
+            width: 40px; height: 40px;
+            border: 0; border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--on-surface-variant);
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        .nl-del svg { width: 18px; height: 18px; }
+        @media (hover: hover) {
+            .nl-del:hover { background: var(--danger-soft); color: var(--danger); }
+        }
+
+        /* Selection checkbox */
+        .nl-check { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 40px; height: 40px; cursor: pointer; }
+        .nl-check input { position: absolute; width: 0; height: 0; opacity: 0; }
+        .nl-check-box { position: relative; display: inline-block; width: 22px; height: 22px; border-radius: var(--radius-xs); box-shadow: inset 0 0 0 2px var(--outline); transition: background-color var(--duration-fast) var(--easing-standard), box-shadow var(--duration-fast) var(--easing-standard); }
+        .nl-check input:checked + .nl-check-box { background: var(--primary); box-shadow: none; }
+        .nl-check input:checked + .nl-check-box:after { content: ''; position: absolute; left: 7px; top: 3px; width: 5px; height: 10px; border: solid var(--on-primary); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+        .nl-check input:focus + .nl-check-box { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+        /* Pagination (events-style Prev / Next) as tonal pills. */
+        .nl-pagination { display: none; flex-wrap: wrap; align-items: center; justify-content: center; padding: 16px 0 8px; }
+        .nl-pagination > * + * { margin-left: 8px; }
+        [dir="rtl"] .nl-pagination > * + * { margin-left: 0; margin-right: 8px; }
+        .pagination-btn {
+            display: inline-flex; align-items: center;
+            min-height: 40px;
+            padding: 0 18px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--well-2);
+            color: var(--on-surface);
+            font-size: var(--fs-label); font-weight: 600;
+            cursor: pointer;
+        }
+        .pagination-btn svg { width: 16px; height: 16px; }
+        .pagination-btn.prev svg { margin-right: 6px; }
+        .pagination-btn.next svg { margin-left: 6px; }
+        [dir="rtl"] .pagination-btn.prev svg { margin-right: 0; margin-left: 6px; }
+        [dir="rtl"] .pagination-btn.next svg { margin-left: 0; margin-right: 6px; }
+        .pagination-btn:disabled { opacity: .4; cursor: not-allowed; }
+        .pagination-info { padding: 0 8px; color: var(--on-surface-variant); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
+
+        /* Skeleton + empty state */
+        .nl-skel-card { height: 88px; border-radius: var(--radius-lg); background: var(--tile); box-shadow: var(--tile-shadow); animation: nlPulse 1.3s ease-in-out infinite; }
+        .nl-skel-card + .nl-skel-card { margin-top: 10px; }
+        @keyframes nlPulse { 0%,100% { opacity: .45; } 50% { opacity: .8; } }
+        .nl-empty { padding: 40px 20px; border-radius: var(--radius-tile); background: var(--tile); box-shadow: var(--tile-shadow); color: var(--on-surface-variant); font-size: var(--fs-label); line-height: 1.45; text-align: center; }
+        .nl-empty svg { display: block; box-sizing: content-box; width: 28px; height: 28px; margin: 0 auto 14px; padding: 14px; border-radius: 50%; background: var(--well); color: var(--on-surface-variant); }
+        .nl-empty > div:first-of-type { color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; }
+
+        /* Touch: 44px targets on coarse pointers. */
+        @media (pointer: coarse) {
+            .nl-fchip, .notif-btn, .pagination-btn, .nl-bulk-link { min-height: 44px; }
+            .nl-fchip-reset { width: 44px; }
+            .nl-del, .nl-check, .nl-menu-close, .calendar-nav button { width: 44px; height: 44px; }
+            .notif-seg-btn, .nl-date-preset { min-height: 42px; }
+            .calendar-day { height: 44px; min-height: 44px; }
+            .notif-toggle::before { top: -10px; bottom: -10px; }
+        }
+        /* Car: 56px targets, larger list type. */
+        :root[data-android-embed="1"] .nl-fchip { min-height: 56px; padding: 0 18px; font-size: var(--fs-body); }
+        :root[data-android-embed="1"] .nl-fchip-reset { width: 56px; padding: 0; }
+        :root[data-android-embed="1"] .nl-icon-btn,
+        :root[data-android-embed="1"] .nl-del,
+        :root[data-android-embed="1"] .nl-check,
+        :root[data-android-embed="1"] .nl-menu-close,
+        :root[data-android-embed="1"] .calendar-nav button { width: 56px; height: 56px; }
+        :root[data-android-embed="1"] .notif-btn,
+        :root[data-android-embed="1"] .pagination-btn,
+        :root[data-android-embed="1"] .nl-bulk-link,
+        :root[data-android-embed="1"] .nl-bulk-bar .btn,
+        :root[data-android-embed="1"] .nl-menu-item,
+        :root[data-android-embed="1"] .nl-date-apply { min-height: 56px; }
+        :root[data-android-embed="1"] .notif-seg-btn,
+        :root[data-android-embed="1"] .nl-date-preset { min-height: 50px; }
+        :root[data-android-embed="1"] .notif-btn,
+        :root[data-android-embed="1"] .notif-seg-btn,
+        :root[data-android-embed="1"] .pagination-btn,
+        :root[data-android-embed="1"] .nl-menu-item,
+        :root[data-android-embed="1"] .nl-date-preset,
+        :root[data-android-embed="1"] .nl-count,
+        :root[data-android-embed="1"] .nl-text { font-size: var(--fs-body); }
+        :root[data-android-embed="1"] .nl-title { font-size: var(--fs-title); }
+        :root[data-android-embed="1"] .nl-icon { width: 48px; height: 48px; }
+        :root[data-android-embed="1"] .nl-icon svg { width: 24px; height: 24px; }
+        :root[data-android-embed="1"] .notif-num { width: 88px; height: 56px; font-size: var(--fs-body); }
+        :root[data-android-embed="1"] #driveSideCard .notif-row { min-height: 72px; padding: 16px; }
+        :root[data-android-embed="1"] .calendar-day { height: 52px; min-height: 52px; font-size: var(--fs-body); }
+        @media (min-width: 480px) {
+            :root[data-android-embed="1"] .calendar-panel { max-width: 440px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .calendar-panel, .nl-skel-card { animation: none; }
+            .nl-card.nl-clickable:active { transform: none; }
+        }
+    </style>
+</head>
+<body class="r-settings">
+    <div class="app-layout">
+        <!-- Sidebar -->
+        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=24) -->
+        <div id="app-shell-mount"></div>
+        <!-- Main Content -->
+        <main class="main-content">
+            <div class="mobile-header">
+                <button class="menu-toggle" onclick="toggleSidebar()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                </button>
+                <span style="font-weight:600;" data-i18n="notif.page_title">Notifications</span>
+                <div style="width:40px;"></div>
+            </div>
+
+            <header class="page-header">
+                <h1 class="page-title" data-i18n="notif.page_title">Notifications</h1>
+                <div class="header-actions">
+                    <div class="header-badge">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        <span id="currentTime">--:--</span>
+                    </div>
+                </div>
+            </header>
+
+            <div class="page-body">
+                <div class="notif-page-body">
+                    <!-- Toast-style banner — shown on any tab as a transient
+                         status message (kept outside the tab system so it
+                         can survive a tab switch during a save). -->
+                    <div id="status" class="notif-status" style="display:none;"></div>
+
+                    <!-- ============================================================
+                         NOTIFICATION LOG (data-tab="log")
+                         Chronological history of every emitted notification.
+                         Calendar date filter (charging-page parity) + group /
+                         severity chips + event-style pagination + per-card and
+                         bulk delete. Tapping an event card jumps to the clip.
+                         ============================================================ -->
+                    <div class="notif-section" data-tab="log">
+                        <div class="nl-wrap">
+                            <!-- Mock list order: filter chips, then the summary line
+                                 (count + select / clear), the bulk bar, the list.
+                                 Every piece is addressed by id (notif-log.js), so the
+                                 order carries no script contract.
+                                 Filter chips: each opens a bottom-sheet menu (reuses
+                                 the calendar-popup pattern). The chip label reflects
+                                 the active selection; a chip with a non-default value
+                                 gets the .is-active accent. The row wraps. -->
+                            <div class="nl-filterbar" id="nlFilterBar">
+                                <button class="nl-fchip" id="nlDateChip" onclick="NOTIFLOG.openFilterMenu('date')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                                    <span class="nl-fchip-label" id="nlDateChipLabel" data-i18n="notiflog.filter_all">All time</span>
+                                    <svg class="nl-fchip-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                                </button>
+                                <button class="nl-fchip" id="nlCatChip" onclick="NOTIFLOG.openFilterMenu('cat')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+                                    <span class="nl-fchip-label" id="nlCatChipLabel" data-i18n="notiflog.filter_category">Category</span>
+                                    <svg class="nl-fchip-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                                </button>
+                                <button class="nl-fchip" id="nlSevChip" onclick="NOTIFLOG.openFilterMenu('sev')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                    <span class="nl-fchip-label" id="nlSevChipLabel" data-i18n="notiflog.filter_severity">Severity</span>
+                                    <svg class="nl-fchip-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+                                </button>
+                                <button class="nl-fchip nl-fchip-reset" id="nlResetChip" onclick="NOTIFLOG.resetFilters()" style="display:none;" title="Reset filters" aria-label="Reset filters" data-i18n-attr="title:notiflog.reset_filters;aria-label:notiflog.reset_filters">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9 9 0 0 0-6.36 2.64L3 8"/><path d="M3 3v5h5"/></svg>
+                                </button>
+                            </div>
+
+                            <!-- Summary line: count (start) + icon actions (end) -->
+                            <div class="nl-header">
+                                <span class="nl-count" id="nlCount" data-i18n="notiflog.empty">No notifications yet</span>
+                                <div class="nl-actions">
+                                    <button class="nl-icon-btn" id="nlSelectToggle" onclick="NOTIFLOG.toggleSelectMode()" title="Select" aria-label="Select" data-i18n-attr="title:notiflog.select;aria-label:notiflog.select">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                                    </button>
+                                    <button class="nl-icon-btn danger" id="nlClearAllBtn" onclick="NOTIFLOG.clearAll()" title="Clear all" aria-label="Clear all" data-i18n-attr="title:notiflog.clear_all;aria-label:notiflog.clear_all">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Bulk action bar (shown only in select mode) -->
+                            <div class="nl-bulk-bar" id="nlBulkBar">
+                                <div class="nl-bulk-left">
+                                    <span class="nl-bulk-count" id="nlBulkCount" data-i18n="notiflog.none_selected">0 selected</span>
+                                    <button class="nl-bulk-link" onclick="NOTIFLOG.selectAllOnPage()" data-i18n="notiflog.select_all">Select all</button>
+                                    <button class="nl-bulk-link" onclick="NOTIFLOG.clearSelection()" data-i18n="notiflog.clear_selection">Clear</button>
+                                </div>
+                                <button class="btn btn-danger" id="nlBulkDeleteBtn" onclick="NOTIFLOG.deleteSelected()" disabled data-i18n="notiflog.delete">Delete</button>
+                            </div>
+
+                            <!-- Skeleton (first load) -->
+                            <div id="nlSkeleton" style="display:none;margin-top:14px;">
+                                <div class="nl-skel-card"></div>
+                                <div class="nl-skel-card"></div>
+                                <div class="nl-skel-card"></div>
+                            </div>
+
+                            <!-- The list -->
+                            <div id="nlList" style="margin-top:14px;"></div>
+
+                            <!-- Empty state -->
+                            <div class="nl-empty" id="nlEmpty" style="display:none;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                                <div data-i18n="notiflog.empty">No notifications yet</div>
+                                <div style="font-size:13px;margin-top:6px;" data-i18n="notiflog.empty_hint">Alerts you receive appear here so you can review them any time.</div>
+                            </div>
+
+                            <!-- Load failure is distinct from a confirmed empty log. -->
+                            <div class="nl-empty" id="nlLoadError" style="display:none;">
+                                <div role="alert" data-i18n="notiflog.load_failed">Could not load notifications</div>
+                                <button type="button" class="btn btn-primary" style="margin-top:14px;" onclick="NOTIFLOG.load()" data-i18n="common.retry">Retry</button>
+                            </div>
+
+                            <!-- Pagination -->
+                            <div class="nl-pagination" id="nlPagination">
+                                <button class="pagination-btn prev" id="nlPrevBtn" onclick="NOTIFLOG.prevPage()" disabled>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+                                    <span data-i18n="notiflog.prev">Prev</span>
+                                </button>
+                                <span class="pagination-info" id="nlPageInfo"><span data-i18n="notiflog.page_initial">Page 1 of 1</span></span>
+                                <button class="pagination-btn next" id="nlNextBtn" onclick="NOTIFLOG.nextPage()" disabled>
+                                    <span data-i18n="notiflog.next">Next</span>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ===== Vehicle layout (LHD / RHD) — Vehicle tab =====
+                         Saves to /api/models/selected (vehicle config section).
+                         The daemon force-reloads its config on every door edge so
+                         a flip here applies to the very next event without restart. -->
+                    <div class="notif-section" id="driveSideSection" data-tab="vehicle">
+                        <div class="notif-head">
+                            <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg></span>
+                            <div class="notif-head-text setting-stack">
+                                <h2 id="driveSideHeading" data-i18n="notif.vehicle_layout">Vehicle layout</h2>
+                                <p class="notif-section-sub setting-desc" data-i18n="notif.vehicle_layout_sub">Pick which side of the car the driver sits on. This decides whether door notifications label the front-axis doors as Front-left or Front-right. Saves immediately and applies to the next door event without restarting the daemon.</p>
+                            </div>
+                        </div>
+                        <!-- role=radiogroup wraps the two radio rows so screen
+                             readers announce the picker as one unit instead of
+                             two unrelated radios. aria-labelledby points at the
+                             section header. Initial radios both render OFF so
+                             LHD users don't see RHD checked for a beat before
+                             /api/models/selected resolves; DriveSidePicker.load
+                             paints the real state on first response, paint() is
+                             idempotent. -->
+                        <div class="notif-card" id="driveSideCard"
+                             role="radiogroup" aria-labelledby="driveSideHeading">
+                            <div class="notif-row" data-side="lhd">
+                                <div class="notif-row-text">
+                                    <div class="notif-row-label" data-i18n="notif.drive_lhd">Left-hand drive</div>
+                                    <div class="notif-row-note" data-i18n="notif.drive_lhd_sub">Driver sits on the left (most of Europe, North America, China).</div>
+                                </div>
+                                <!-- WAI-ARIA roving tabindex: exactly ONE radio
+                                     in the group is reachable via Tab. paint()
+                                     moves the 0 to the currently-selected
+                                     radio after the load() response, defaulting
+                                     to the first radio while the response is
+                                     still pending. Avoids a double Tab-stop. -->
+                                <div class="notif-radio" data-side="lhd" role="radio" aria-checked="false" tabindex="0"></div>
+                            </div>
+                            <div class="notif-row" data-side="rhd">
+                                <div class="notif-row-text">
+                                    <div class="notif-row-label" data-i18n="notif.drive_rhd">Right-hand drive</div>
+                                    <div class="notif-row-note" data-i18n="notif.drive_rhd_sub">Driver sits on the right (UK, Australia, India, Japan).</div>
+                                </div>
+                                <div class="notif-radio" data-side="rhd" role="radio" aria-checked="false" tabindex="-1"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ===== Tyre pressure limits — Vehicle tab =====
+                         Limits drive push/Telegram alerts and Vehicle Control
+                         corner colours. Saves to /api/tyres/limits (`tyres`
+                         section). Values are kPa — the unit BYD TPMS reports. -->
+                    <div class="notif-section" id="tyreLimitsSection" data-tab="vehicle">
+                        <div class="notif-head">
+                            <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
+                            <div class="notif-head-text setting-stack">
+                                <h2 id="tyreLimitsHeading" data-i18n="notif.tyre_limits">Tyre pressure limits</h2>
+                                <p class="notif-section-sub setting-desc" data-i18n="notif.tyre_limits_sub">Set the normal pressure range for each axle. A tyre below the minimum or above the maximum raises a warning; below the critical value it raises a deflated-tyre alert. Used for push and Telegram notifications and for the corner colours in Vehicle Control. Defaults suit stock tyres — change them if your placard pressures differ.</p>
+                            </div>
+                        </div>
+                        <div class="notif-card" id="tyreLimitsCard">
+                            <!-- Display-unit picker. Presentation only: limits
+                                 are stored and compared in kPa (the canonical
+                                 unit), but the inputs below are shown and typed
+                                 in this unit and converted on Save. It also drives
+                                 how readings are shown in Vehicle Control, the
+                                 dashboard glance and notification text. Saves
+                                 immediately on tap (no Save press needed), same
+                                 as the min-severity segments. -->
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="notif.tyre_unit">Display unit</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="notif.tyre_unit_limits_note">How pressure readings are shown across the dashboard, in alerts and in the limits below.</div>
+                                </div>
+                                <div class="notif-seg notif-seg-compact" id="tyreUnitSeg" role="radiogroup" aria-label="Pressure display unit" data-i18n-attr="aria-label:notif.tyre_unit_aria">
+                                    <button type="button" class="notif-seg-btn" data-unit="kpa" role="radio" aria-checked="false">kPa</button>
+                                    <button type="button" class="notif-seg-btn" data-unit="psi" role="radio" aria-checked="true">PSI</button>
+                                    <button type="button" class="notif-seg-btn" data-unit="bar" role="radio" aria-checked="false">bar</button>
+                                </div>
+                            </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="notif.tyre_front">Front axle</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="notif.tyre_axle_note">Normal range — minimum and maximum.</div>
+                                </div>
+                                <div class="notif-range">
+                                    <input class="notif-num" id="tyreFrontLow" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Front minimum pressure" data-i18n-attr="aria-label:notif.tyre_front_low_limit_aria">
+                                    <span class="notif-range-sep">–</span>
+                                    <input class="notif-num" id="tyreFrontHigh" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Front maximum pressure" data-i18n-attr="aria-label:notif.tyre_front_high_limit_aria">
+                                    <span class="notif-num-unit tyre-limit-unit">kPa</span>
+                                </div>
+                            </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="notif.tyre_rear">Rear axle</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="notif.tyre_axle_note">Normal range — minimum and maximum.</div>
+                                </div>
+                                <div class="notif-range">
+                                    <input class="notif-num" id="tyreRearLow" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Rear minimum pressure" data-i18n-attr="aria-label:notif.tyre_rear_low_limit_aria">
+                                    <span class="notif-range-sep">–</span>
+                                    <input class="notif-num" id="tyreRearHigh" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Rear maximum pressure" data-i18n-attr="aria-label:notif.tyre_rear_high_limit_aria">
+                                    <span class="notif-num-unit tyre-limit-unit">kPa</span>
+                                </div>
+                            </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="notif.tyre_critical">Critical (deflated)</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="notif.tyre_critical_note">At or below this, the alert is escalated to critical. Applies to all four tyres and cannot exceed either axle minimum.</div>
+                                </div>
+                                <div class="notif-range">
+                                    <input class="notif-num" id="tyreCriticalLow" type="number" inputmode="decimal"
+                                           min="80" max="600" step="1" aria-label="Critical low pressure" data-i18n-attr="aria-label:notif.tyre_critical_low_limit_aria">
+                                    <span class="notif-num-unit tyre-limit-unit">kPa</span>
+                                </div>
+                            </div>
+                            <div class="notif-card-actions">
+                                <span class="notif-hint" id="tyreLimitsHint"></span>
+                                <button class="notif-btn" id="tyreLimitsReset" data-i18n="notif.tyre_reset">Reset to defaults</button>
+                                <button class="notif-btn" id="tyreLimitsSave" data-i18n="common.save">Save</button>
+                            </div>
+                        </div>
+                    </div>
+
+
+                    <!-- Summary tile (mock status hero), styled in place so it
+                         stays inside the Push tab: icon | title + folded
+                         description, then the banners and the live state
+                         readout with its actions. Children are placed on the
+                         .r-hero grid; scripts reach everything by id. -->
+                    <div class="notif-section r-hero notif-hero" id="permissionSection" data-tab="push">
+                        <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span>
+                        <div class="r-hero-text notif-head-text setting-stack">
+                            <h2 class="r-hero-title" data-i18n="notif.push_delivery">Push delivery</h2>
+                            <p class="notif-section-sub r-hero-sub setting-desc" data-i18n="notif.push_delivery_sub">
+                                Enables alerts on the device you are currently using. Each phone you install the dashboard onto needs to be enabled here once.
+                            </p>
+                        </div>
+                        <!-- Origin + backend warnings are PUSH-ONLY: they
+                             explain why the per-device push subscribe button
+                             is dead, so they shouldn't bleed onto the
+                             Telegram or Devices tabs (those have nothing to
+                             do with the Web Push origin requirement). -->
+                        <div id="originBanner" class="notif-status warn" style="display:none;" data-i18n="notif.origin_banner">
+                            Push notifications require Zrok or a reverse proxy. Cloudflare quick tunnels change every restart and would invalidate every subscription. Tailscale serves over plain HTTP and can't be used for Web Push unless using a reverse proxy. Open the dashboard from your reserved Zrok or reverse proxy URL on your phone, Add to Home Screen, then return here to enable.
+                        </div>
+                        <div id="backendBanner" class="notif-status warn" style="display:none;" data-i18n="notif.backend_banner">
+                            Notifications backend not initialized. Reserve a Zrok URL via the daemons screen and restart the daemon to enable push delivery.
+                        </div>
+                        <div class="notif-card">
+                            <div id="permissionRow" class="notif-permission-row">
+                                <div id="permissionState" class="notif-permission-state"></div>
+                                <div class="notif-action-row">
+                                    <button class="notif-btn" id="enableBtn" data-i18n="notif.enable_btn">Enable on this device</button>
+                                    <button class="notif-btn" id="testBtn" data-i18n="notif.test_btn">Send test</button>
+                                    <button class="notif-btn danger" id="disableBtn" style="display:none;" data-i18n="notif.disable_btn">Disable on this device</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="notif-section" data-tab="push">
+                        <div class="notif-head">
+                            <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></span>
+                            <div class="notif-head-text setting-stack">
+                                <h2 data-i18n="notif.categories">Categories</h2>
+                                <p class="notif-section-sub setting-desc" data-i18n="notif.categories_sub">
+                                    Toggle which kinds of alerts are pushed to this device. Each category fires when the head unit detects the matching event; what triggers it depends on the related daemon's settings. Hover any row to see what its severity level means.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div id="categoriesContainer">
+                            <div class="notif-card"><div class="empty-state" data-i18n="common.loading">Loading…</div></div>
+                        </div>
+                    </div>
+
+                    <div class="notif-section" data-tab="push">
+                        <div class="notif-head">
+                            <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></span>
+                            <div class="notif-head-text setting-stack">
+                                <h2 data-i18n="notif.min_importance">Minimum importance</h2>
+                                <p class="notif-section-sub setting-desc" data-i18n="notif.min_importance_sub">
+                                    A device-wide floor applied on top of the categories above. Raise it to silence lower-importance pushes in one place — e.g. "Warn and up" drops every Notice/Info push (routine surveillance, charging started/stopped) while keeping Alerts and Criticals. Off tiers are still recorded in the log.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="notif-card" id="minSeverityCard">
+                            <!-- Starts disabled + hint shown to match renderMinSeverity's
+                                 no-subscription default; the async init flips it on once a
+                                 subscription is confirmed. Without this the control would
+                                 look active + clickable during the load window and a tap
+                                 would show a false "enable first" warning. -->
+                            <div class="notif-seg disabled" id="minSeveritySeg" role="radiogroup" aria-label="Minimum importance" data-i18n-attr="aria-label:notif.min_importance">
+                                <button type="button" class="notif-seg-btn" data-sev="info" role="radio" aria-checked="true" data-i18n="notif.min_info">Everything</button>
+                                <button type="button" class="notif-seg-btn" data-sev="warn" role="radio" aria-checked="false" data-i18n="notif.min_warn">Warn &amp; up</button>
+                                <button type="button" class="notif-seg-btn" data-sev="critical" role="radio" aria-checked="false" data-i18n="notif.min_critical">Critical only</button>
+                            </div>
+                            <div class="notif-seg-hint" id="minSeverityHint" data-i18n="notif.enable_first">Enable notifications on this device first.</div>
+                        </div>
+                    </div>
+
+                    <!-- ===== Telegram tab ===== -->
+                    <div class="notif-section" data-tab="telegram" id="telegramSection">
+                        <div class="notif-head">
+                            <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span>
+                            <div class="notif-head-text setting-stack">
+                                <h2 data-i18n="notif.telegram">Telegram delivery</h2>
+                                <p class="notif-section-sub setting-desc" data-i18n="notif.telegram_sub">
+                                    Send surveillance events to a paired Telegram chat. Pair the bot in the Telegram daemon settings; toggles below decide which severities reach the chat. Off tiers are still recorded — only the message is suppressed.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="notif-card">
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="surveillance.telegram_two_stage">Two-stage Telegram alerts</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="surveillance.telegram_two_stage_desc">Send a quick "recording started" message, then the photo when it ends. Off by default — the photo alone is usually enough.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="v2TelegramSendStartPing" disabled onchange="SurvSettings.updateTelegramStartPing()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div id="v2TelegramTierGroup">
+                            <p class="notif-section-sub notif-subcap" data-i18n="surveillance.telegram_tiers_desc">Pick which severity tiers reach your Telegram chat. Off tiers are still recorded; only the message is suppressed.</p>
+                            <div id="v2TelegramTierWarning" class="info-box-warning" style="display:none;margin-bottom:12px;">
+                                <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <span style="font-size:12px;color:var(--warning);" data-i18n="surveillance.telegram_not_paired">Telegram bot isn't paired yet — tier toggles have no effect until you link a bot.</span>
+                            </div>
+                            <div class="notif-card">
+                                <div class="notif-row">
+                                    <div class="notif-row-text setting-stack">
+                                        <div class="notif-row-label">
+                                            <span class="status-dot" style="background:var(--on-surface-variant);"></span>
+                                            <span data-i18n="surveillance.tier_notice">Notice</span>
+                                        </div>
+                                        <div class="notif-row-note setting-desc" data-i18n="surveillance.tier_notice_desc">Routine activity (parked cars, distant movement)</div>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="v2TelegramNotices" disabled onchange="SurvSettings.updateTelegramTiers()">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="notif-row">
+                                    <div class="notif-row-text setting-stack">
+                                        <div class="notif-row-label">
+                                            <span class="status-dot" style="background:var(--warning);"></span>
+                                            <span data-i18n="surveillance.tier_alert">Alert</span>
+                                        </div>
+                                        <div class="notif-row-note setting-desc" data-i18n="surveillance.tier_alert_desc">Approaching person, vehicle close enough to warrant attention</div>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="v2TelegramAlerts" disabled onchange="SurvSettings.updateTelegramTiers()">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="notif-row">
+                                    <div class="notif-row-text setting-stack">
+                                        <div class="notif-row-label">
+                                            <span class="status-dot" style="background:var(--danger);"></span>
+                                            <span data-i18n="surveillance.tier_critical">Critical</span>
+                                        </div>
+                                        <div class="notif-row-note setting-desc" data-i18n="surveillance.tier_critical_desc">Person at very close range — likely tampering / loitering</div>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="v2TelegramCritical" disabled onchange="SurvSettings.updateTelegramTiers()">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- ===== Telegram delivery preferences =====
+                             Lives here (not on telegram.html) so the user has
+                             one place to decide WHAT events arrive via Telegram.
+                             Each toggle persists to the daemon properties file
+                             via /api/telegram/preferences (partial-merge), the
+                             same endpoint the Telegram daemon-behavior page
+                             uses. -->
+                        <p class="notif-section-sub notif-subcap" data-i18n="notif.telegram_delivery_sub">What kind of events Telegram receives. Independent from the per-tier filter above — these toggle entire categories on or off.</p>
+                        <div class="notif-card">
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.critical_alerts">Critical alerts</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.critical_alerts_desc">Drop-everything events — vehicle health faults, tampering, charging faults. Keep this on.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefCriticalAlerts" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.connectivity_updates">Connectivity updates</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.connectivity_updates_desc">Notify when the daemon starts, stops, or restarts. Useful for diagnostics; chatty in normal use.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefConnectivity" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.motion_text">Motion text alerts</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.motion_text_desc">Send a motion alert (text, plus the snapshot photo when one is available) when surveillance detects motion. Video clips have their own toggle below.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefMotionText" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.video_uploads">Send videos</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.video_uploads_desc">Upload short clips on Critical events. Costs more bandwidth — disable if you're on a slow tunnel.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefVideoUploads" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <!-- Tyre pressure gets its own toggle, matching the
+                                 per-category control Web Push already has.
+                                 Previously the only way to silence tyre alerts
+                                 on Telegram was to turn off Critical alerts,
+                                 which also killed charging faults, proximity
+                                 and battery-health messages. -->
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.tyre_alerts">Tyre pressure alerts</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.tyre_alerts_desc">Send a Telegram message when a tyre goes outside your configured pressure range, or when the TPMS reports a leak. Uses the limits set under Tyre pressure limits.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefTyreAlerts" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.login_alerts">New sign-ins</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.login_alerts_desc">Send a Telegram message when a browser signs in to the web app. Wrong access codes are still reported under Critical alerts.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefLoginAlerts" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                            <!-- Parking Intelligence "Parked" / "Back at car"
+                                 messages. INFO-tier on purpose (a summary, not
+                                 an alert), so they get their own toggle rather
+                                 than riding Critical alerts. Only fires when the
+                                 feature itself is enabled under Surveillance. -->
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.parking_messages">Parking messages</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.parking_messages_desc">Send "Parked" (place, GPS freshness, sentry state, four-camera still) and "Back at car" (time away, events, neighbours that came or went). Requires Parking Intelligence under Surveillance settings.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefParkingMessages" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="notif-section" data-tab="devices">
+                        <div class="notif-head">
+                            <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
+                            <div class="notif-head-text setting-stack">
+                                <h2 data-i18n="notif.registered_devices">Registered devices</h2>
+                                <p class="notif-section-sub setting-desc" data-i18n="notif.devices_sub">
+                                    Every phone that enabled push notifications appears here. Use Remove to deregister a device. Disable on this device above also unsubscribes the current browser locally, while Remove is server-side only.
+                                </p>
+                            </div>
+                        </div>
+                        <div class="notif-card" id="devicesCard">
+                            <div class="empty-state" id="devicesEmpty" data-i18n="notif.no_devices">No devices registered yet.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Filter menu bottom-sheet for the Category / Severity chips. Its list is
+         rebuilt fresh each open (no shared/relocated nodes), so innerHTML reuse
+         is safe. The Date chip uses its own self-contained sheet below. -->
+    <div class="calendar-popup nl-menu-popup" id="nlMenuPopup">
+        <div class="calendar-panel nl-menu-panel">
+            <div class="nl-menu-header">
+                <span class="nl-menu-title" id="nlMenuTitle"></span>
+                <button class="nl-menu-close" onclick="NOTIFLOG.closeFilterMenu()" aria-label="Close" data-i18n-attr="aria-label:common.close">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="nl-menu-list" id="nlMenuList"></div>
+        </div>
+    </div>
+
+    <!-- Date sheet: presets + an ALWAYS-PRESENT inline calendar (tap-tap range
+         selection). Fully self-contained — nothing is relocated or wiped, so it
+         reopens reliably every time. -->
+    <div class="calendar-popup nl-date-popup" id="nlDatePopup">
+        <div class="calendar-panel nl-date-panel">
+            <div class="nl-menu-header">
+                <span class="nl-menu-title" data-i18n="notiflog.filter_date">Date</span>
+                <button class="nl-menu-close" onclick="NOTIFLOG.closeDateMenu()" aria-label="Close" data-i18n-attr="aria-label:common.close">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+            </div>
+            <div class="nl-date-presets" id="nlDatePresets">
+                <button class="nl-date-preset" data-days="0" onclick="NOTIFLOG.pickDatePreset(0)" data-i18n="notiflog.filter_all">All time</button>
+                <button class="nl-date-preset" data-days="7" onclick="NOTIFLOG.pickDatePreset(7)" data-i18n="notiflog.filter_7d">7 days</button>
+                <button class="nl-date-preset" data-days="30" onclick="NOTIFLOG.pickDatePreset(30)" data-i18n="notiflog.filter_30d">30 days</button>
+            </div>
+            <div class="nl-date-divider"><span data-i18n="notiflog.filter_custom">Custom range</span></div>
+            <div class="nl-date-summary" id="nlDateSummary" data-i18n="notiflog.range_pick">Pick a start or end date</div>
+            <div class="calendar-header">
+                <span class="calendar-title" id="nlCalendarTitle"><span data-i18n="events.calendar_title_initial">Calendar</span></span>
+                <div class="calendar-nav">
+                    <button onclick="NOTIFLOG.calPrevMonth()" aria-label="Previous month" data-i18n-attr="aria-label:notiflog.prev_month"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button>
+                    <button onclick="NOTIFLOG.calNextMonth()" aria-label="Next month" data-i18n-attr="aria-label:notiflog.next_month"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></button>
+                </div>
+            </div>
+            <div class="calendar-grid" id="nlCalendarGrid"></div>
+            <button class="btn btn-primary nl-date-apply" id="nlDateApply" onclick="NOTIFLOG.applyCustomRange()" disabled data-i18n="notiflog.range_apply">Apply</button>
+        </div>
+    </div>
+
+    <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+    <div id="toastContainer" class="toast-container"></div>
+
+    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/pwa-init.js?v=index1"></script>
+    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <!-- surveillance.js owns the SurvSettings module that backs the Telegram
+         tier toggles. We load it here so the v2TelegramSendStartPing /
+         v2TelegramTierGroup controls hooked into surveillance.js wiring
+         keep firing without a per-page bridge. -->
+    <script src="../shared/oem-dashcam-settings.js?v=3"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1"></script>
+    <script src="../shared/range-calendar.js?v=3"></script>
+    <script src="../shared/notif-log.js?v=5"></script>
+    <script>
+        function toggleSidebar() {
+            document.getElementById('sidebar').classList.toggle('open');
+            document.getElementById('sidebarOverlay').classList.toggle('show');
+        }
+
+
+        // Preview-mode escape hatch: when the page is loaded off a local dev
+        // server (no real auth backend), the requireAuth() bounce to
+        // /login.html would 404 and create a redirect loop. PREVIEW_MODE
+        // covers both:
+        //   - port 8000 static server (no API at all → loads PREVIEW_REGISTRY)
+        //   - file:// (no server at all)
+        // ?devPwa=1 hits dev/preview-server.py on port 8443 which DOES
+        // implement the API, so we want fetches to go through but still
+        // need to skip the auth redirect.
+        var DEV_PWA_MODE = /[?&]devPwa=1\b/.test(window.location.search);
+        var PREVIEW_MODE =
+            window.location.protocol === 'file:' ||
+            (window.location.port === '8000' &&
+             (window.location.hostname === 'localhost' ||
+              window.location.hostname === '127.0.0.1'));
+        // PREVIEW_MODE drives the in-memory registry fallback. DEV_PWA_MODE
+        // hits real endpoints. Auth redirect must be skipped in either case.
+        var SKIP_AUTH_REDIRECT = PREVIEW_MODE || DEV_PWA_MODE;
+
+        if (!SKIP_AUTH_REDIRECT && typeof BYDAuth !== 'undefined' && BYDAuth.requireAuth) {
+            BYDAuth.requireAuth();
+        }
+        if (typeof BYD !== 'undefined' && BYD.core) {
+            BYD.i18n.init().then(function () {
+                BYD.core.init();
+                // Hydrate the Telegram tab — paints toggle states from
+                // /api/surveillance/config + queries telegram pairing state.
+                if (window.SurvSettings && SurvSettings.initTelegramOnly) {
+                    SurvSettings.initTelegramOnly();
+                }
+                // Telegram delivery preferences (critical / connectivity /
+                // motion text / videos) — persisted via /api/telegram/preferences.
+                if (window.TelegramPrefs) TelegramPrefs.load();
+                // Vehicle layout (LHD / RHD). Lives in the same vehicle
+                // config section as model + body color, so it goes through
+                // /api/models/selected.
+                if (window.DriveSidePicker) DriveSidePicker.load();
+                // Tyre pressure limits — own section of the unified config,
+                // read by the notification path and Vehicle Control alike.
+                if (window.TyreLimits) TyreLimits.load();
+                // Paint-drop guard for the toggle sliders is now done inside
+                // each save handler (TelegramPrefs.save and SurvSettings._
+                // persistTelegramFields), where the authoritative state is
+                // known. Hooking onchange globally would race those repaints.
+            });
+        }
+
+        // ===== Telegram delivery preferences module =====
+        // Lives here (not in shared/surveillance.js) because the four toggles
+        // are notification-page-local — they don't bind to surveillance config
+        // and don't need the heavier SurvSettings init flow. Load + save go
+        // through /api/telegram/preferences (same endpoint telegram.html
+        // uses for autoStartAccOff, partial-merge body).
+        window.TelegramPrefs = (function () {
+            'use strict';
+            function $(id) { return document.getElementById(id); }
+            // Resolve an i18n key with a sane English fallback. Falling back
+            // to the raw key (the previous default) showed "telegram.prefs_
+            // saved" as the toast text inside the WebView whenever the
+            // catalog hadn't finished loading, which is worse UX than just
+            // showing the English string.
+            function tr(k, fb) {
+                var v = (window.BYD && BYD.i18n && BYD.i18n.t) ? BYD.i18n.t(k) : null;
+                return v || fb || k;
+            }
+            function toast(msg, kind) {
+                if (window.BYD && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, kind || 'info');
+            }
+            // Re-paint the four delivery checkboxes from the in-memory state
+            // — same Chrome-58-WebView paint-drop guard the surveillance
+            // tier toggles use. Called after every save attempt so the
+            // visual state always matches what we just sent / what we're
+            // reverting to.
+            function _repaint(state) {
+                var ids = ['tgPrefCriticalAlerts','tgPrefConnectivity','tgPrefMotionText','tgPrefVideoUploads','tgPrefTyreAlerts','tgPrefLoginAlerts','tgPrefParkingMessages'];
+                ids.forEach(function (id) {
+                    if (!(id in state)) return;
+                    var el = $(id); if (!el) return;
+                    var slider = el.parentNode && el.parentNode.querySelector('.toggle-slider');
+                    var want = !!state[id];
+                    el.checked = !want;
+                    if (slider) { void slider.offsetHeight; }
+                    el.checked = want;
+                });
+            }
+            function load() {
+                fetch('/api/telegram/status', { cache: 'no-store' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (s) {
+                        // Paint via _repaint so the slider visually updates
+                        // on Chrome 58 WebView. Plain `.checked = true` on
+                        // a freshly-rendered checkbox doesn't re-evaluate
+                        // the `:checked + .toggle-slider` rule until the
+                        // element is interacted with — slider stays in the
+                        // OFF position even though .checked is true. The
+                        // flip-reflow-restore inside _repaint forces the
+                        // style recompute.
+                        _repaint({
+                            tgPrefCriticalAlerts: s.criticalAlerts !== false,
+                            tgPrefConnectivity:   !!s.connectivityUpdates,
+                            tgPrefMotionText:     s.motionText !== false,
+                            tgPrefVideoUploads:   !!s.videoUploads,
+                            // Default ON (matches UnifiedTelegramConfig), so an
+                            // older daemon that omits the field doesn't paint
+                            // the toggle off and imply alerts are disabled.
+                            tgPrefTyreAlerts:     s.tyreAlerts !== false,
+                            tgPrefLoginAlerts:    s.loginAlerts !== false,
+                            tgPrefParkingMessages: s.parkingMessages !== false
+                        });
+                    })
+                    .catch(function () { /* status endpoint unreachable — leave defaults */ });
+            }
+            function save() {
+                // Snapshot the visual state we're about to send so we can
+                // both replay it on success (paint-drop guard) and revert
+                // on failure.
+                var pending = {
+                    tgPrefCriticalAlerts: $('tgPrefCriticalAlerts') && $('tgPrefCriticalAlerts').checked,
+                    tgPrefConnectivity:   $('tgPrefConnectivity')   && $('tgPrefConnectivity').checked,
+                    tgPrefMotionText:     $('tgPrefMotionText')     && $('tgPrefMotionText').checked,
+                    tgPrefVideoUploads:   $('tgPrefVideoUploads')   && $('tgPrefVideoUploads').checked,
+                    tgPrefTyreAlerts:     $('tgPrefTyreAlerts')     && $('tgPrefTyreAlerts').checked,
+                    tgPrefLoginAlerts:    $('tgPrefLoginAlerts')    && $('tgPrefLoginAlerts').checked,
+                    tgPrefParkingMessages: $('tgPrefParkingMessages') && $('tgPrefParkingMessages').checked
+                };
+                var body = {
+                    criticalAlerts:      pending.tgPrefCriticalAlerts,
+                    connectivityUpdates: pending.tgPrefConnectivity,
+                    motionText:          pending.tgPrefMotionText,
+                    videoUploads:        pending.tgPrefVideoUploads,
+                    tyreAlerts:          pending.tgPrefTyreAlerts,
+                    loginAlerts:         pending.tgPrefLoginAlerts,
+                    parkingMessages:     pending.tgPrefParkingMessages
+                };
+                fetch('/api/telegram/preferences', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                }).then(function (r) { return r.json(); }).then(function (data) {
+                    if (data && data.success) {
+                        _repaint(pending);
+                        toast(tr('telegram.prefs_saved', 'Preferences saved'), 'success');
+                    } else {
+                        toast(tr('telegram.prefs_save_failed', 'Could not save preferences'), 'error');
+                    }
+                }).catch(function () {
+                    toast(tr('telegram.prefs_save_failed', 'Could not save preferences'), 'error');
+                });
+            }
+            return { load: load, save: save };
+        }());
+
+        // ===== Vehicle layout (LHD / RHD) =====
+        // Pure-JS radio control over /api/models/selected. The vehicle
+        // section already round-trips modelId + color; we piggy-back the
+        // driveSide field on the same endpoint so users have a single
+        // place to think about the car's persisted properties.
+        //
+        // Why a custom radio instead of <input type="radio"> — the page is
+        // ES5 + Chrome 58 in the WebView, where the native radio's
+        // appearance can't be themed reliably without a wrapper, and the
+        // existing notif-toggle vocabulary is binary. A two-pill picker
+        // matches "you'll only ever pick one" while still painting from
+        // theme tokens. The current selection is mirrored to aria-checked
+        // on every render.
+        window.DriveSidePicker = (function () {
+            'use strict';
+            // null until the first /api/models/selected response — keeps
+            // both radios visually unselected during the load window so a
+            // transient network failure can't paint RHD on top of an LHD-
+            // configured car. The server's getVehicle() backfills "rhd"
+            // for never-saved configs, so a successful GET always returns
+            // a concrete "lhd"/"rhd"; null on the client therefore means
+            // "we haven't talked to the server yet" rather than "no
+            // preference exists". paint() handles null by leaving both
+            // radios off + aria-checked=false (an indeterminate radiogroup,
+            // permitted by WAI-ARIA).
+            var current = null;
+            var inFlight = false;
+            // Set true the moment the user clicks a radio. Late /api/models/
+            // selected responses (slow tunnel, retry, etc.) will then NOT
+            // clobber the just-saved value — load() respects the user's
+            // intent. Cleared only when the picker is unmounted, which
+            // doesn't happen on this page.
+            var userActed = false;
+            function tr(k, fb) {
+                var v = (window.BYD && BYD.i18n && BYD.i18n.t) ? BYD.i18n.t(k) : null;
+                return v || fb || k;
+            }
+            function toast(msg, kind) {
+                if (window.BYD && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, kind || 'info');
+            }
+            function paint() {
+                var radios = document.querySelectorAll('#driveSideCard .notif-radio');
+                // Roving tabindex per WAI-ARIA radiogroup pattern: only ONE
+                // radio in the group is reachable via Tab. The 0 lives on
+                // the selected radio; if nothing is selected (current=null
+                // during load or after a failed load), it parks on the
+                // first radio so keyboard users can still reach the group.
+                var firstFocusableIdx = 0;
+                for (var k = 0; k < radios.length; k++) {
+                    if (radios[k].getAttribute('data-side') === current) {
+                        firstFocusableIdx = k;
+                        break;
+                    }
+                }
+                for (var i = 0; i < radios.length; i++) {
+                    var r = radios[i];
+                    var on = (current !== null) && (r.getAttribute('data-side') === current);
+                    r.classList.toggle('on', on);
+                    r.setAttribute('aria-checked', on ? 'true' : 'false');
+                    r.classList.toggle('disabled', inFlight);
+                    r.setAttribute('tabindex', i === firstFocusableIdx ? '0' : '-1');
+                }
+            }
+            function load() {
+                var url = '/api/models/selected';
+                var fetcher = (typeof BYDAuth !== 'undefined' && BYDAuth.fetch)
+                    ? BYDAuth.fetch.bind(BYDAuth) : fetch;
+                fetcher(url, { cache: 'no-store' })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (j) {
+                        // Race guard: if the user clicked a radio while the
+                        // GET was in flight (or the GET completed after a
+                        // pick() POST already updated state), don't clobber
+                        // the user's value with the older server snapshot.
+                        if (userActed) { paint(); return; }
+                        if (j && (j.driveSide === 'lhd' || j.driveSide === 'rhd')) {
+                            current = j.driveSide;
+                        }
+                        // No else-branch for 200-without-driveSide:
+                        // handleGetSelected (ModelsApiHandler.java) always
+                        // emits driveSide via vehicle.optString(..,"rhd"),
+                        // so the only path here is the network error one
+                        // below.
+                        paint();
+                    })
+                    .catch(function () {
+                        if (userActed) { paint(); return; }
+                        // Surface the failure so the user knows the picker
+                        // isn't reflecting persisted state. Without this
+                        // the picker would render two unselected radios
+                        // with zero indication that anything went wrong.
+                        toast(tr('notif.drive_load_failed', 'Could not load vehicle layout'), 'error');
+                        paint();
+                    });
+            }
+            function pick(side) {
+                if (inFlight) return;
+                if (side !== 'lhd' && side !== 'rhd') return;
+                if (side === current) return;
+                var prev = current;
+                current = side;
+                inFlight = true;
+                // Latch BEFORE the network call so a concurrently-resolving
+                // load() can't clobber the in-flight optimistic paint.
+                userActed = true;
+                paint();
+                // Watchdog: if BYDAuth.fetch chains through auth-redirect logic
+                // that never resolves (rare, but possible with a half-dead
+                // tunnel), the picker would otherwise stay disabled forever.
+                // 10s is generous for the head unit's slow tunnel; matches
+                // the page's notif-status banners showing tunnel issues.
+                var settled = false;
+                var watchdog = setTimeout(function () {
+                    if (settled) return;
+                    settled = true;
+                    inFlight = false;
+                    current = prev;
+                    paint();
+                    toast(tr('notif.drive_save_failed', 'Could not save vehicle layout'), 'error');
+                }, 10000);
+                var fetcher = (typeof BYDAuth !== 'undefined' && BYDAuth.fetch)
+                    ? BYDAuth.fetch.bind(BYDAuth) : fetch;
+                fetcher('/api/models/selected', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ driveSide: side })
+                }).then(function (r) {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.json();
+                }).then(function (data) {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(watchdog);
+                    inFlight = false;
+                    // Server uses two response shapes today: success returns
+                    // {"ok":true} (handleSetSelected line 343) and errors
+                    // return {"success":false,"error":...} (HttpResponse.
+                    // sendJsonError). Treat anything that's not an explicit
+                    // failure marker as success — survives a future server-
+                    // side envelope change without breaking the picker.
+                    var isFailure = !data || data.ok === false || data.success === false;
+                    if (!isFailure) {
+                        toast(tr('notif.drive_saved', 'Vehicle layout saved'), 'success');
+                    } else {
+                        current = prev;
+                        toast(tr('notif.drive_save_failed', 'Could not save vehicle layout'), 'error');
+                    }
+                    paint();
+                }).catch(function () {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(watchdog);
+                    inFlight = false;
+                    current = prev;
+                    paint();
+                    toast(tr('notif.drive_save_failed', 'Could not save vehicle layout'), 'error');
+                });
+            }
+            // Resolve any node inside the card to its side ("lhd" or "rhd").
+            // Walks up to the nearest ancestor carrying data-side so users
+            // can click anywhere on the row (label, sub-text, radio dot)
+            // and still trigger pick(). Returns null when the click landed
+            // on the section header or padding outside any row.
+            function sideFor(node, card) {
+                var el = node;
+                while (el && el !== card) {
+                    if (el.getAttribute && el.getAttribute('data-side')) {
+                        return el.getAttribute('data-side');
+                    }
+                    el = el.parentNode;
+                }
+                return null;
+            }
+            // Delegate from the card so we don't bind per-row listeners and
+            // race the i18n hydration (which may swap nodes' text content).
+            document.addEventListener('DOMContentLoaded', function () {
+                var card = document.getElementById('driveSideCard');
+                if (!card) return;
+                card.addEventListener('click', function (e) {
+                    var side = sideFor(e.target, card);
+                    if (side) pick(side);
+                });
+                // Keyboard support — space / enter on the focused radio.
+                // Arrow keys cycle the selection; that's the WAI-ARIA radio
+                // pattern and what users coming from native form radios
+                // expect. Tab moves out of the group as a whole.
+                card.addEventListener('keydown', function (e) {
+                    // All keyboard interactions require a radio to actually
+                    // hold focus — without that idx>=0 gate, a focused
+                    // descendant (impossible today since only the radios
+                    // carry tabindex, but defensive) could trigger pick()
+                    // on Space/Enter via sideFor's row-walk.
+                    var radios = card.querySelectorAll('.notif-radio');
+                    var focused = document.activeElement;
+                    var idx = -1;
+                    for (var i = 0; i < radios.length; i++) {
+                        if (radios[i] === focused) { idx = i; break; }
+                    }
+                    if (idx < 0) return;
+                    if (e.key === ' ' || e.key === 'Enter') {
+                        e.preventDefault();
+                        pick(focused.getAttribute('data-side'));
+                    } else if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        radios[(idx + 1) % radios.length].focus();
+                    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        radios[(idx - 1 + radios.length) % radios.length].focus();
+                    }
+                });
+            });
+            return { load: load, pick: pick };
+        }());
+
+        // ===== Tyre pressure limits =====
+        // Five kPa integers (per-axle min/max + a shared critical floor) over
+        // /api/tyres/limits. The inputs are shown and typed in the display unit
+        // and converted to whole kPa on read; kPa stays the only unit on the wire.
+        // Explicit Save rather than save-on-change: these are four
+        // interdependent numbers, and persisting a half-typed value
+        // would briefly arm a nonsense threshold on the notification path.
+        // The server clamps and enforces the invariants too — this module
+        // validates locally only to give immediate feedback.
+        window.TyreLimits = (function () {
+            'use strict';
+            var MIN = 80, MAX = 600;
+            var DEFAULTS = {
+                frontLow: 234, frontHigh: 310,
+                rearLow: 234, rearHigh: 310,
+                criticalLow: 152
+            };
+            var FIELDS = {
+                frontLow: 'tyreFrontLow', frontHigh: 'tyreFrontHigh',
+                rearLow: 'tyreRearLow', rearHigh: 'tyreRearHigh',
+                criticalLow: 'tyreCriticalLow'
+            };
+            var inFlight = false;
+            function $(id) { return document.getElementById(id); }
+            // vars are passed through to BYD.i18n.t for {name} interpolation, and
+            // applied to the fallback too so the English text stays correct when
+            // the catalog hasn't loaded.
+            function tr(k, fb, vars) {
+                var v = (window.BYD && BYD.i18n && BYD.i18n.t) ? BYD.i18n.t(k, vars) : null;
+                var s = v || fb || k;
+                if (vars) {
+                    for (var name in vars) {
+                        if (!vars.hasOwnProperty(name)) continue;
+                        s = s.replace('{' + name + '}', vars[name]);
+                    }
+                }
+                return s;
+            }
+            function toast(msg, kind) {
+                if (window.BYD && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, kind || 'info');
+            }
+            // The user's display unit ('kpa' | 'psi' | 'bar'). Kept in sync
+            // with BYD.units.pressureMode so the rest of the page (and every
+            // other page, via /status polling) renders pressure identically.
+            var displayUnit = (window.BYD && BYD.units && BYD.units.pressureMode)
+                ? BYD.units.pressureMode : 'psi';
+
+            var KPA_TO_PSI = 0.1450377;
+            function unitLabel(unit) {
+                return unit === 'kpa' ? 'kPa' : (unit === 'bar' ? 'bar' : 'PSI');
+            }
+            // kPa -> input text in `unit`. Decimals match BYD.units.pressureVal:
+            // kPa integer, PSI one decimal, bar two. Both round-trip every
+            // whole kPa exactly (0.1 PSI ~ 0.69 kPa, 0.01 bar = 1 kPa), so
+            // switching units or saving untouched fields never moves a limit.
+            function fmt(kPa, unit) {
+                if (unit === 'kpa') return String(Math.round(kPa));
+                if (unit === 'bar') return (kPa / 100).toFixed(2);
+                return (kPa * KPA_TO_PSI).toFixed(1);
+            }
+            // Input text in `unit` -> whole kPa, or null when blank/malformed.
+            // kPa must be an integer, as before; PSI/bar accept a decimal
+            // point or comma.
+            function parseKpa(raw, unit) {
+                raw = (raw || '').trim();
+                if (unit === 'kpa') return /^-?\d+$/.test(raw) ? parseInt(raw, 10) : null;
+                if (!/^-?\d+(?:[.,]\d+)?$/.test(raw)) return null;
+                var n = parseFloat(raw.replace(',', '.'));
+                return Math.round(unit === 'bar' ? n * 100 : n / KPA_TO_PSI);
+            }
+            function inputStep(unit) {
+                return unit === 'kpa' ? '1' : (unit === 'bar' ? '0.01' : '0.1');
+            }
+
+            // Input attributes and unit labels for the current display unit.
+            function paintInputUnit() {
+                var lo = fmt(MIN, displayUnit), hi = fmt(MAX, displayUnit);
+                for (var key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    var el = $(FIELDS[key]);
+                    if (!el) continue;
+                    el.setAttribute('step', inputStep(displayUnit));
+                    el.setAttribute('min', lo);
+                    el.setAttribute('max', hi);
+                }
+                var labels = document.querySelectorAll('#tyreLimitsCard .tyre-limit-unit');
+                for (var i = 0; i < labels.length; i++) labels[i].textContent = unitLabel(displayUnit);
+            }
+
+            // vals are kPa; null entries (blank or half-typed) leave the field as it is.
+            function paint(vals) {
+                for (var key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    var el = $(FIELDS[key]);
+                    if (el && typeof vals[key] === 'number') el.value = fmt(vals[key], displayUnit);
+                }
+            }
+
+            function paintUnitSeg() {
+                var seg = $('tyreUnitSeg');
+                if (!seg) return;
+                var btns = seg.querySelectorAll('.notif-seg-btn');
+                for (var i = 0; i < btns.length; i++) {
+                    btns[i].setAttribute('aria-checked',
+                        btns[i].getAttribute('data-unit') === displayUnit ? 'true' : 'false');
+                }
+            }
+
+            function applyUnit(unit, persist) {
+                var previous = displayUnit;
+                // Read the inputs in the unit they were typed in, then repaint
+                // them in the new one (blank or half-typed fields are kept).
+                var current = readInputs();
+                displayUnit = unit;
+                if (window.BYD && BYD.units) BYD.units.pressureMode = unit;
+                paintUnitSeg();
+                paintInputUnit();
+                paint(current);
+                if (!persist) return;
+                // Revert the optimistic repaint if the POST fails — otherwise
+                // this page renders a unit the server never accepted and the
+                // next /status poll fights it back anyway.
+                function revert() {
+                    applyUnit(previous, false);
+                    toast(tr('notif.tyre_unit_save_failed', 'Could not save display unit'), 'error');
+                }
+                // Persist immediately (no Save press) -- the segments behave
+                // like the min-severity control, and the unit is independent
+                // of the (validated, Save-gated) numeric limits.
+                var fetcher = (typeof BYDAuth !== 'undefined' && BYDAuth.fetch)
+                    ? BYDAuth.fetch.bind(BYDAuth) : fetch;
+                fetcher('/api/tyres/limits', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ pressureUnit: unit })
+                }).then(function (r) { return r.ok ? r.json() : null; })
+                  .then(function (j) {
+                    if (!j || j.success === false) {
+                        revert();
+                        return;
+                    }
+                    toast(tr('notif.tyre_unit_saved', 'Display unit saved'), 'success');
+                }).catch(revert);
+            }
+
+            // Whole kPa per field, converted from the display unit; null for a
+            // blank / malformed field so validate() can tell "empty" from a real 0.
+            function readInputs() {
+                var out = {};
+                for (var key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    var el = $(FIELDS[key]);
+                    out[key] = parseKpa(el ? el.value : '', displayUnit);
+                }
+                return out;
+            }
+
+            function mark(key, bad) {
+                var el = $(FIELDS[key]);
+                if (!el) return;
+                if (bad) el.classList.add('invalid');
+                else el.classList.remove('invalid');
+            }
+
+            /** @return an error string, or null when the values are usable. */
+            function validate(v) {
+                var err = null;
+                for (var key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    var bad = v[key] === null || v[key] < MIN || v[key] > MAX;
+                    mark(key, bad);
+                    if (bad && !err) {
+                        // Bounds are interpolated, not baked into the string, so
+                        // retuning MIN/MAX can't leave every locale quoting stale
+                        // numbers (the server's equivalent message is already
+                        // placeholder-driven).
+                        err = tr('notif.tyre_err_range_unit',
+                                 'Enter a value between {min} and {max} {unit}.',
+                                 { min: fmt(MIN, displayUnit), max: fmt(MAX, displayUnit),
+                                   unit: unitLabel(displayUnit) });
+                    }
+                }
+                if (err) return err;
+                // Crossed pairs would invert the comparison and either alert
+                // constantly or never.
+                if (v.frontHigh <= v.frontLow) {
+                    mark('frontLow', true); mark('frontHigh', true);
+                    return tr('notif.tyre_err_order', 'The maximum must be higher than the minimum.');
+                }
+                if (v.rearHigh <= v.rearLow) {
+                    mark('rearLow', true); mark('rearHigh', true);
+                    return tr('notif.tyre_err_order', 'The maximum must be higher than the minimum.');
+                }
+                // A critical floor above an axle minimum makes the warning band
+                // unreachable for that axle.
+                if (v.criticalLow > Math.min(v.frontLow, v.rearLow)) {
+                    mark('criticalLow', true);
+                    return tr('notif.tyre_err_critical', 'The critical value must not exceed either axle minimum.');
+                }
+                return null;
+            }
+
+            // Re-run validation on every keystroke and repaint ALL five rings from
+            // the result. Clearing only the edited field's ring (the previous
+            // approach) left its partner stuck red after a cross-field failure:
+            // "max must be higher than min" marks BOTH inputs, so fixing the min
+            // cleared the min but left a now-perfectly-valid max ringed until the
+            // next Save. Rings are only ever CLEARED here, never newly shown —
+            // showing errors mid-typing would flag every half-entered number.
+            function reflectValidity() {
+                var v = readInputs();
+                var before = {};
+                var key;
+                for (key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    var el = $(FIELDS[key]);
+                    before[key] = !!(el && el.className.indexOf('invalid') >= 0);
+                }
+                // validate() repaints every ring as a side effect; capture whether
+                // anything was already flagged so we can avoid introducing new
+                // rings for fields the user hasn't finished typing.
+                validate(v);
+                for (key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    if (!before[key]) mark(key, false);
+                }
+            }
+
+            function setBusy(busy) {
+                inFlight = busy;
+                var save = $('tyreLimitsSave'), reset = $('tyreLimitsReset');
+                if (save) save.classList.toggle('disabled', busy);
+                if (reset) reset.classList.toggle('disabled', busy);
+            }
+
+            function load() {
+                // Paint the defaults first so the fields are never empty during
+                // the fetch — an empty numeric field reads as "unset", which
+                // would be wrong (a limit is always in force).
+                paint(DEFAULTS);
+                var fetcher = (typeof BYDAuth !== 'undefined' && BYDAuth.fetch)
+                    ? BYDAuth.fetch.bind(BYDAuth) : fetch;
+                fetcher('/api/tyres/limits', { cache: 'no-store' })
+                    .then(function (r) { return r.ok ? r.json() : null; })
+                    .then(function (j) {
+                        // Unit first, then limits: paint(limits) repaints the
+                        // conversion echoes, which must use the loaded unit.
+                        if (j && (j.pressureUnit === 'kpa' || j.pressureUnit === 'psi'
+                                || j.pressureUnit === 'bar')) {
+                            applyUnit(j.pressureUnit, false);
+                        }
+                        if (j && j.limits) paint(j.limits);
+                    })
+                    .catch(function () {
+                        // Leave the defaults painted and say so, rather than
+                        // implying these are the persisted values.
+                        var hint = $('tyreLimitsHint');
+                        if (hint) hint.textContent =
+                            tr('notif.tyre_load_failed', 'Could not load saved limits — showing defaults.');
+                    });
+            }
+
+            function save() {
+                if (inFlight) return;
+                var v = readInputs();
+                var err = validate(v);
+                var hint = $('tyreLimitsHint');
+                if (err) {
+                    if (hint) hint.textContent = err;
+                    toast(err, 'error');
+                    return;
+                }
+                if (hint) hint.textContent = '';
+                setBusy(true);
+                var fetcher = (typeof BYDAuth !== 'undefined' && BYDAuth.fetch)
+                    ? BYDAuth.fetch.bind(BYDAuth) : fetch;
+                fetcher('/api/tyres/limits', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(v)
+                }).then(function (r) {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.json();
+                }).then(function (data) {
+                    setBusy(false);
+                    if (!data || data.success === false || data.ok === false) {
+                        var m = (data && data.error)
+                            ? data.error
+                            : tr('notif.tyre_save_failed', 'Could not save tyre limits');
+                        if (hint) hint.textContent = m;
+                        toast(m, 'error');
+                        return;
+                    }
+                    // Repaint from the server's echo: it clamps, so the stored
+                    // value can legitimately differ from what was typed and the
+                    // user should see what actually took effect.
+                    if (data.limits) paint(data.limits);
+                    toast(tr('notif.tyre_saved', 'Tyre limits saved'), 'success');
+                }).catch(function () {
+                    setBusy(false);
+                    var m = tr('notif.tyre_save_failed', 'Could not save tyre limits');
+                    if (hint) hint.textContent = m;
+                    toast(m, 'error');
+                });
+            }
+
+            // Repopulate the fields with the shipped defaults. Deliberately
+            // does NOT persist — the user still has to press Save, so a
+            // mis-tap is recoverable by navigating away.
+            function reset() {
+                if (inFlight) return;
+                paint(DEFAULTS);
+                for (var key in FIELDS) {
+                    if (FIELDS.hasOwnProperty(key)) mark(key, false);
+                }
+                var hint = $('tyreLimitsHint');
+                if (hint) hint.textContent =
+                    tr('notif.tyre_reset_hint', 'Defaults restored — press Save to apply.');
+            }
+
+            document.addEventListener('DOMContentLoaded', function () {
+                var save_ = $('tyreLimitsSave'), reset_ = $('tyreLimitsReset');
+                if (save_) save_.addEventListener('click', save);
+                if (reset_) reset_.addEventListener('click', reset);
+                for (var key in FIELDS) {
+                    if (!FIELDS.hasOwnProperty(key)) continue;
+                    var el = $(FIELDS[key]);
+                    if (!el) continue;
+                    el.addEventListener('input', reflectValidity);
+                }
+                // Unit segments: delegated click, tap = apply + persist.
+                var seg = $('tyreUnitSeg');
+                if (seg) {
+                    seg.addEventListener('click', function (e) {
+                        var btn = e.target && e.target.closest
+                            ? e.target.closest('.notif-seg-btn') : null;
+                        if (!btn) return;
+                        var unit = btn.getAttribute('data-unit');
+                        if (unit && unit !== displayUnit) applyUnit(unit, true);
+                    });
+                }
+                paintUnitSeg();
+                paintInputUnit();
+            });
+
+            return { load: load, save: save, reset: reset };
+        }());
+
+        // ==================== ORIGIN GATE ====================
+        // Dev escape hatch: ?devPwa=1 lets the page run its full flow against
+        // a localhost preview server (dev/preview-server.py). Chrome treats
+        // localhost as a secure context for SW + push, so the install +
+        // subscribe + UI flow all behave like production.
+        var DEV_PWA = /[?&]devPwa=1\b/.test(window.location.search);
+        var ORIGIN_OK = (function () {
+            if (DEV_PWA) return true;
+            var host = window.location.hostname || '';
+            var loopback = host === '127.0.0.1' || host === 'localhost' || host === '0.0.0.0';
+            var insecure = !window.isSecureContext;
+            var cloudflare = /[a-z0-9-]*\.trycloudflare\.com/i.test(host);
+            return !(loopback || insecure || cloudflare);
+        })();
+        var notZrok  = !/\.share\.zrok\.io$/i.test(window.location.hostname);
+
+        if (notZrok) {
+            var b = document.getElementById('originBanner');
+            if (b) b.style.display = '';
+        }
+        if (!ORIGIN_OK) {
+            ['enableBtn', 'testBtn', 'disableBtn'].forEach(function (id) {
+                var x = document.getElementById(id);
+                if (x) { x.classList.add('disabled'); x.disabled = true; }
+            });
+        }
+
+        var state = {
+            categories: [],
+            currentSubscriptionId: null,
+            muted: new Set(),
+            // Whether state.muted reflects this device's SAVED preferences
+            // (loadSubscriptions found our row) vs. is still the empty
+            // pre-load default. Until prefs are loaded, renderCategories falls
+            // back to each category's registry `defaultEnabled` so a
+            // default-off category (surveillance notice, doors) doesn't flash
+            // ON before the saved prefs arrive. Mirrors the server, which now
+            // seeds a new subscription's mutes from defaultEnabled.
+            mutedLoaded: false,
+            minSeverity: 'info',
+            backendReady: false
+        };
+
+        function showStatus(kind, message) {
+            var el = document.getElementById('status');
+            if (!el) return;
+            el.className = 'notif-status ' + kind;
+            el.textContent = message;
+            el.style.display = '';
+        }
+        function hideStatus() {
+            var el = document.getElementById('status');
+            if (el) el.style.display = 'none';
+        }
+
+        // TypeError is what fetch() throws on DNS failure / connection
+        // refused / ERR_NAME_NOT_RESOLVED. Distinguish that from HTTP-level
+        // failures so we can surface "tunnel unreachable" once instead of
+        // letting every caller spam its own generic "could not load" toast
+        // when the zrok host stops resolving.
+        function isNetworkError(e) {
+            return e && (e.name === 'TypeError' || /Failed to fetch|NetworkError|ERR_NAME_NOT_RESOLVED/i.test(e.message || ''));
+        }
+        var _tunnelBannerShown = false;
+        function showTunnelUnreachable() {
+            if (_tunnelBannerShown) return;
+            _tunnelBannerShown = true;
+            showStatus('error', BYD.i18n.t('notif.tunnel_unreachable'));
+        }
+
+        // ES5-safe property walks. Optional chaining (`?.`) is ES2020 and
+        // throws SyntaxError on the BYD head-unit's Chrome 58 WebView; a
+        // single `?.` anywhere in this <script> block aborts the ENTIRE
+        // block at parse time, which is what kept SurvSettings.initTelegram
+        // Only() and TelegramPrefs.load() from ever running inside the
+        // shell — the toggles rendered in their HTML default state (OFF)
+        // because nothing painted them from the server response.
+        function isPwaInstalled() {
+            var standaloneMq = (typeof window !== 'undefined' && window.matchMedia)
+                ? window.matchMedia('(display-mode: standalone)') : null;
+            if (standaloneMq && standaloneMq.matches) return true;
+            return !!(window && window.navigator && window.navigator.standalone === true);
+        }
+
+        async function getPushSubscription() {
+            var sw = (typeof navigator !== 'undefined' && navigator.serviceWorker) || null;
+            var reg = sw ? await sw.getRegistration() : null;
+            var pm = (reg && reg.pushManager) || null;
+            var sub = pm ? await pm.getSubscription() : null;
+            return { reg: reg, sub: sub };
+        }
+
+        async function permissionLabel() {
+            if (!ORIGIN_OK) {
+                return BYD.i18n.t('notif.perm_zrok_required');
+            }
+            if (typeof Notification === 'undefined') {
+                if (!isPwaInstalled()) return BYD.i18n.t('notif.perm_unsupported_install');
+                return BYD.i18n.t('notif.perm_unsupported');
+            }
+            const { sub } = await getPushSubscription();
+            const perm = Notification.permission;
+            if (perm === 'denied') return BYD.i18n.t('notif.perm_denied');
+            // Notification.permission can be granted even when subscription has been removed
+            if (sub) return BYD.i18n.t('notif.perm_granted');
+            return BYD.i18n.t('notif.perm_default');
+        }
+
+        async function refreshPermissionUI() {
+            var stateEl = document.getElementById('permissionState');
+            var rowEl = document.getElementById('permissionRow');
+            if (stateEl) stateEl.textContent = await permissionLabel();
+            if (rowEl) {
+                rowEl.classList.remove('granted', 'denied', 'default');
+                if (!ORIGIN_OK) {
+                    rowEl.classList.add('denied');
+                } else if (typeof Notification !== 'undefined') {
+                    rowEl.classList.add(Notification.permission);
+                }
+            }
+            // When origin can't host a service worker, every action button stays
+            // disabled. The earlier ORIGIN_OK block already added the disabled
+            // class — don't undo it here.
+            if (!ORIGIN_OK) return;
+
+            const { sub } = await getPushSubscription();
+            var enableBtn = document.getElementById('enableBtn');
+            var disableBtn = document.getElementById('disableBtn');
+            if (typeof Notification === 'undefined' || Notification.permission === 'denied') {
+                if (enableBtn) { enableBtn.classList.add('disabled'); enableBtn.disabled = true; }
+            } else if (sub) {
+                if (enableBtn) enableBtn.style.display = 'none';
+                if (disableBtn) disableBtn.style.display = '';
+            } else {
+                if (enableBtn) enableBtn.style.display = '';
+                if (disableBtn) disableBtn.style.display = 'none';
+            }
+        }
+
+        // Static preview registry — used only in PREVIEW_MODE so the layout
+        // can be reviewed off a plain static server (no /api routes available).
+        // Production reads the real JSON via /api/notifications/categories
+        // which is itself fed from app/src/main/assets/notifications-categories.json.
+        var PREVIEW_REGISTRY = {
+            version: 1,
+            categories: [
+                { id: 'surveillance.motion', label: 'Motion detected (legacy)', group: 'Surveillance',
+                  defaultEnabled: false, severity: 'auto',
+                  defaultClickUrl: '/events.html?filter=sentry',
+                  note: 'Legacy single-stream category, kept for backwards compatibility. Prefer the three Notice / Alert / Critical tiers below.' },
+                { id: 'surveillance.motion.notice', label: 'Surveillance — Notice', group: 'Surveillance',
+                  defaultEnabled: false, severity: 'info',
+                  defaultClickUrl: '/events.html?filter=sentry',
+                  note: 'Routine motion or passing-by. Off by default — turn on if you want a record of every event.' },
+                { id: 'surveillance.motion.alert', label: 'Surveillance — Alert', group: 'Surveillance',
+                  defaultEnabled: true, severity: 'warn',
+                  defaultClickUrl: '/events.html?filter=sentry',
+                  note: 'Person near the vehicle, vehicle approaching, or close-range activity.' },
+                { id: 'surveillance.motion.critical', label: 'Surveillance — Critical', group: 'Surveillance',
+                  defaultEnabled: true, severity: 'critical',
+                  defaultClickUrl: '/events.html?filter=sentry',
+                  note: 'Person at very close range or sustained dwell at the vehicle. Drop-everything alert.' },
+                { id: 'surveillance.proximity', label: 'Proximity alert', group: 'Surveillance',
+                  defaultEnabled: true, severity: 'auto',
+                  defaultClickUrl: '/events.html?filter=proximity',
+                  note: 'Range and trigger depend on Recording settings' },
+                { id: 'vehicle.health.tyre.pressure', label: 'Tyre pressure alarm', group: 'Vehicle',
+                  defaultEnabled: true, severity: 'warn',
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'Underpressure or overpressure detected by TPMS' },
+                { id: 'vehicle.health.tyre.leak', label: 'Tyre leak detected', group: 'Vehicle',
+                  defaultEnabled: true, severity: 'auto',
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'Slow or fast leak detected by TPMS sensor' },
+                { id: 'vehicle.security.login.success', label: 'New sign-in', group: 'Security',
+                  defaultEnabled: true, severity: 'warn',
+                  defaultClickUrl: '/sessions.html',
+                  note: 'A browser signed in to the web app with the access code (shows the browser and address)' },
+                { id: 'vehicle.security.login.failed', label: 'Failed sign-in', group: 'Security',
+                  defaultEnabled: true, severity: 'auto',
+                  defaultClickUrl: '/notifications.html',
+                  note: 'Wrong access code or too many attempts. At most one alert a minute; 10 or more attempts send a critical alert' },
+                { id: 'vehicle.security.door.opened', label: 'Door opened', group: 'Security',
+                  defaultEnabled: false, severity: 'warn',
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'Fires when any door, hood, or trunk is opened while parked (ACC OFF)' },
+                { id: 'vehicle.security.door.closed', label: 'Door closed', group: 'Security',
+                  defaultEnabled: false, severity: 'info',
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'Fires when any door, hood, or trunk is closed while parked (ACC OFF)' },
+                { id: 'vehicle.charging.started', label: 'Charging started', group: 'Charging',
+                  defaultEnabled: true, severity: 'info',
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'Fires when the BMS reports a charging session has begun' },
+                { id: 'vehicle.charging.stopped', label: 'Charging stopped', group: 'Charging',
+                  defaultEnabled: true, severity: 'info',
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'Debounced 10s to ride out brief gaps during plug-in or DC charger handshakes' },
+                { id: 'vehicle.charging.full', label: 'Charging complete', group: 'Charging',
+                  defaultEnabled: true, severity: 'warn', bypassQuietHours: true,
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'Fires once per session when the pack reaches near-full or the BMS marks the session FINISHED. Suppressed if you plug in an already-full car. Bypasses quiet hours so you wake up to an unplug reminder.' },
+                { id: 'vehicle.charging.fault', label: 'Charging fault', group: 'Charging',
+                  defaultEnabled: true, severity: 'critical',
+                  defaultClickUrl: '/vehicle-control.html',
+                  note: 'AC, DC charger, charging gun, or C10 breakdown reported by BMS' }
+            ]
+        };
+
+        async function loadCategories() {
+            var container = document.getElementById('categoriesContainer');
+
+            // In preview mode, skip the network call and render the static
+            // registry directly so the layout populates without a backend.
+            if (PREVIEW_MODE) {
+                state.categories = PREVIEW_REGISTRY.categories;
+                state.backendReady = false;
+                renderCategories();
+                return;
+            }
+
+            try {
+                var r = await BYDAuth.fetch('/api/notifications/categories');
+                if (r.status === 503) {
+                    state.backendReady = false;
+                    var bb = document.getElementById('backendBanner');
+                    if (bb) bb.style.display = '';
+                    if (container) container.innerHTML = '<div class="notif-card"><div class="empty-state">' + escapeHtml(BYD.i18n.t('notif.backend_not_ready')) + '</div></div>';
+                    return;
+                }
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                var meta = await r.json();
+                state.categories = meta.categories || [];
+                state.backendReady = true;
+                renderCategories();
+            } catch (e) {
+                if (container) container.innerHTML = '<div class="notif-card"><div class="empty-state">' + escapeHtml(BYD.i18n.t('notif.categories_load_failed')) + '</div></div>';
+                if (isNetworkError(e)) {
+                    showTunnelUnreachable();
+                } else {
+                    showStatus('error', BYD.i18n.t('notif.categories_load_error', {error: (e && e.message ? e.message : e)}));
+                }
+            }
+        }
+
+        function severityClass(sev) {
+            if (sev === 'critical') return 'critical';
+            if (sev === 'warn') return 'warn';
+            if (sev === 'auto') return 'auto';
+            return '';
+        }
+
+        function severityTooltip(sev) {
+            switch (sev) {
+                case 'critical': return BYD.i18n.t('notif.sev_critical');
+                case 'warn':     return BYD.i18n.t('notif.sev_warn');
+                case 'auto':     return BYD.i18n.t('notif.sev_auto');
+                default:         return BYD.i18n.t('notif.sev_info');
+            }
+        }
+
+
+        // Used when the registry doesn't ship a `note` for a category.
+        // Keep the wording short and concrete — describes what triggers it
+        // (the head unit's detection logic), not what it does (push it).
+        function categoryDescription(id) {
+            var fallbacks = {
+                'surveillance.motion': 'Fires when the surveillance engine detects motion near the parked car. Severity scales with detection confidence.',
+                'surveillance.proximity': 'Fires when proximity radar detects an object close to the vehicle. RED (<0.5 m) is critical, YELLOW (<0.8 m) is warn.',
+                'surveillance.recording.finalized': 'Fires after a recording is written to disk and is ready to view. Off by default.',
+                'vehicle.health.tyre.pressure': 'Fires when the TPMS reports underpressure or overpressure on any wheel.',
+                'vehicle.health.tyre.leak': 'Fires when the TPMS detects a slow or fast leak. Fast leaks are pushed as critical.',
+                'vehicle.security.login.success': 'Fires when a browser signs in to the web app with the access code.',
+                'vehicle.security.login.failed': 'Fires when a sign-in uses the wrong access code or is paused for too many attempts. At most one alert a minute, plus a critical one for 10 or more attempts.',
+                'vehicle.security.door.opened': 'Fires when a door, hood, or trunk is opened while the car is parked (ACC OFF).',
+                'vehicle.security.door.closed': 'Fires when a door, hood, or trunk is closed while the car is parked (ACC OFF).'
+            };
+            if (!fallbacks[id]) return '';
+            return categoryText('descriptions', id, fallbacks[id]);
+        }
+
+        // The registry (/api/notifications/categories) ships English label,
+        // group and note text. Translate them on the client by category id so
+        // the page follows the web UI language; unknown ids keep the raw text.
+        function i18nOr(key, fallback) {
+            var v = (window.BYD && BYD.i18n && BYD.i18n.t) ? BYD.i18n.t(key) : null;
+            return v && v !== key ? v : fallback;
+        }
+        function categorySlug(id) {
+            return String(id || '').replace(/[^A-Za-z0-9]+/g, '_');
+        }
+        function categoryText(kind, id, fallback) {
+            if (!id) return fallback;
+            return i18nOr('notif.category_' + kind + '.' + categorySlug(id), fallback);
+        }
+        function categoryGroupLabel(group) {
+            var raw = group || 'Other';
+            return i18nOr('notif.category_groups.' + categorySlug(raw).toLowerCase(), raw);
+        }
+        function severityName(sev) {
+            var raw = sev || 'info';
+            return i18nOr('notif.severity_names.' + categorySlug(raw), raw);
+        }
+
+        function renderCategories() {
+            var container = document.getElementById('categoriesContainer');
+            if (!container) return;
+            container.innerHTML = '';
+
+            // Hide categories that are kept in the registry for backwards-
+            // compatibility but shouldn't be user-visible. The legacy
+            // "surveillance.motion" single-stream category is superseded
+            // by the Notice / Alert / Critical tier set below it.
+            var HIDDEN_IDS = { 'surveillance.motion': true };
+            var visible = state.categories.filter(function (c) {
+                return !HIDDEN_IDS[c.id];
+            });
+
+            if (visible.length === 0) {
+                container.innerHTML = '<div class="notif-card"><div class="empty-state">' + escapeHtml(BYD.i18n.t('notif.no_categories')) + '</div></div>';
+                return;
+            }
+
+            // Group by 'group'
+            var groups = {};
+            var order = [];
+            visible.forEach(function (c) {
+                var g = categoryGroupLabel(c.group);
+                if (!groups[g]) { groups[g] = []; order.push(g); }
+                groups[g].push(c);
+            });
+
+            order.forEach(function (g) {
+                var section = document.createElement('div');
+                section.className = 'notif-section';
+                section.innerHTML = '<h2>' + escapeHtml(g) + '</h2>';
+                var card = document.createElement('div');
+                card.className = 'notif-card';
+
+                // Toggles are interactive only when this device actually has
+                // a registered push subscription. Otherwise the per-category
+                // preference has nowhere to apply, so render them inactive.
+                var hasSubscription = !!state.currentSubscriptionId;
+                groups[g].forEach(function (c) {
+                    // Enabled = subscribed AND not muted. Before this device's
+                    // saved prefs have loaded (mutedLoaded=false), fall back to
+                    // the registry's defaultEnabled so a default-off category
+                    // doesn't briefly render ON — matching the server, which
+                    // seeds a new subscription's mutes from defaultEnabled.
+                    var muted = state.mutedLoaded
+                        ? state.muted.has(c.id)
+                        : (c.defaultEnabled === false);
+                    var enabled = hasSubscription && !muted;
+                    var row = document.createElement('div');
+                    row.className = 'notif-row';
+                    var description = categoryText('notes', c.id, c.note) || categoryDescription(c.id);
+                    var toggleClasses = ['notif-toggle'];
+                    if (enabled) toggleClasses.push('on');
+                    if (!hasSubscription) toggleClasses.push('inactive');
+                    row.innerHTML =
+                        '<div class="notif-row-text setting-stack">' +
+                            '<div class="notif-row-label">' + escapeHtml(categoryText('labels', c.id, c.label || c.id)) +
+                                '<span class="notif-sev-pill ' + severityClass(c.severity) + '" tabindex="0">' +
+                                    escapeHtml(severityName(c.severity)) +
+                                    '<span class="notif-sev-tooltip">' +
+                                        escapeHtml(severityTooltip(c.severity)) +
+                                    '</span>' +
+                                '</span>' +
+                            '</div>' +
+                            (description ? '<div class="notif-row-note setting-desc">' + escapeHtml(description) + '</div>' : '') +
+                        '</div>' +
+                        '<div class="' + toggleClasses.join(' ') + '" data-cat="' + escapeAttr(c.id) + '" role="switch" aria-checked="' + enabled + '" aria-disabled="' + (!hasSubscription) + '" tabindex="0"></div>';
+                    card.appendChild(row);
+                });
+                section.appendChild(card);
+                container.appendChild(section);
+            });
+
+            container.querySelectorAll('.notif-toggle').forEach(function (t) {
+                t.addEventListener('click', function () { onToggle(t.dataset.cat, t); });
+            });
+        }
+
+        async function onToggle(catId, el) {
+            if (!state.currentSubscriptionId) {
+                showStatus('warn', BYD.i18n.t('notif.enable_first'));
+                return;
+            }
+            if (state.muted.has(catId)) state.muted.delete(catId);
+            else state.muted.add(catId);
+            el.classList.toggle('on');
+
+            var muted = Array.from(state.muted);
+            try {
+                await BYDAuth.fetch('/api/push/preferences', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        id: state.currentSubscriptionId,
+                        mutedCategories: muted
+                    })
+                });
+            } catch (e) {
+                if (isNetworkError(e)) showTunnelUnreachable();
+                else showStatus('error', BYD.i18n.t('notif.save_pref_failed'));
+            }
+        }
+
+        // Paint the minimum-importance segmented control from state. Disabled
+        // (and shows the "enable first" hint) until this device is subscribed,
+        // mirroring the category toggles.
+        function renderMinSeverity() {
+            var seg = document.getElementById('minSeveritySeg');
+            var hint = document.getElementById('minSeverityHint');
+            if (!seg) return;
+            var hasSubscription = !!state.currentSubscriptionId;
+            var current = (state.minSeverity || 'info').toLowerCase();
+            var btns = seg.querySelectorAll('.notif-seg-btn');
+            for (var i = 0; i < btns.length; i++) {
+                var on = btns[i].getAttribute('data-sev') === current;
+                btns[i].setAttribute('aria-checked', on ? 'true' : 'false');
+            }
+            if (hasSubscription) seg.classList.remove('disabled');
+            else seg.classList.add('disabled');
+            if (hint) hint.style.display = hasSubscription ? 'none' : '';
+        }
+
+        async function setMinSeverity(sev) {
+            if (!state.currentSubscriptionId) {
+                showStatus('warn', BYD.i18n.t('notif.enable_first'));
+                return;
+            }
+            sev = (sev || 'info').toLowerCase();
+            if (sev !== 'info' && sev !== 'warn' && sev !== 'critical') return;
+            if (sev === (state.minSeverity || 'info').toLowerCase()) return;
+            var prev = state.minSeverity;
+            state.minSeverity = sev;      // optimistic
+            renderMinSeverity();
+            function revert() {
+                // Only revert if nothing newer superseded this request. A rapid
+                // second tap (info→warn→critical) launches concurrent POSTs;
+                // without this guard a failed EARLIER request would clobber a
+                // later value the UI already moved to. We only own the revert
+                // when the displayed value is still the one WE set.
+                if ((state.minSeverity || 'info').toLowerCase() !== sev) return;
+                state.minSeverity = prev;
+                renderMinSeverity();
+            }
+            try {
+                var r = await BYDAuth.fetch('/api/push/preferences', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        id: state.currentSubscriptionId,
+                        minSeverity: sev
+                    })
+                });
+                // BYDAuth.fetch only throws on 401/network — a 400/404/500
+                // (e.g. the sub row was removed on another device) resolves
+                // normally, so check r.ok explicitly or the UI would keep
+                // claiming a floor the server never accepted.
+                if (!r || !r.ok) {
+                    revert();
+                    showStatus('error', BYD.i18n.t('notif.save_pref_failed'));
+                }
+            } catch (e) {
+                // Revert so the UI never claims a floor the server didn't take.
+                revert();
+                if (isNetworkError(e)) showTunnelUnreachable();
+                else showStatus('error', BYD.i18n.t('notif.save_pref_failed'));
+            }
+        }
+
+        (function wireMinSeverity() {
+            var seg = document.getElementById('minSeveritySeg');
+            if (!seg) return;
+            seg.addEventListener('click', function (ev) {
+                var btn = ev.target;
+                while (btn && btn !== seg && !btn.getAttribute('data-sev')) {
+                    btn = btn.parentNode;
+                }
+                if (btn && btn.getAttribute && btn.getAttribute('data-sev')) {
+                    setMinSeverity(btn.getAttribute('data-sev'));
+                }
+            });
+        })();
+
+        // SHA-256 first 12 bytes of endpoint, base64url no-padding — matches
+        // SubscriptionStore.idForEndpoint on the server.
+        async function localIdForEndpoint(endpoint) {
+            try {
+                if (!window.crypto || !window.crypto.subtle) return null;
+                var enc = new TextEncoder().encode(endpoint);
+                var hash = await crypto.subtle.digest('SHA-256', enc);
+                var bytes = new Uint8Array(hash).slice(0, 12);
+                var bin = '';
+                for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+                return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            } catch (e) { return null; }
+        }
+
+        async function loadSubscriptions() {
+            try {
+                var r = await BYDAuth.fetch('/api/push/subscriptions');
+                if (r.status === 503) return;
+                if (!r.ok) return;
+                var data = await r.json();
+                var subs = data.subscriptions || [];
+
+                // Resolve which row corresponds to THIS browser BEFORE rendering
+                // so the row UI can flag it. Without that flag the user has no
+                // way to tell which row is theirs and may click "Remove" on a
+                // peer device when they meant to disable here.
+                var localId = null;
+                if ('serviceWorker' in navigator) {
+                    try {
+                        const { reg, sub } = await getPushSubscription();
+                        if (sub) localId = await localIdForEndpoint(sub.endpoint);
+                    } catch (_) { /* localId stays null */ }
+                }
+
+                // Fall back to the id the /subscribe call returned (stored as
+                // currentSubscriptionId) when the service worker isn't
+                // controlling yet and getPushSubscription() couldn't derive the
+                // endpoint hash. Same value (server idForEndpoint == the derived
+                // localId), so this correctly flags "this device" AND lets us
+                // resolve our row to load the real prefs — without it, a freshly
+                // enabled device leaves currentSubscriptionId set but mutedLoaded
+                // false and state.muted empty, so the control stays stuck in the
+                // disabled paint and a category toggle would persist a mute set
+                // that's missing the server-seeded defaults.
+                if (!localId) localId = state.currentSubscriptionId;
+
+                renderDevices(subs, localId);
+
+                if (!localId) return;
+                var found = subs.find(function (s) { return s.id === localId; });
+                if (found) {
+                    state.currentSubscriptionId = found.id;
+                    state.muted = new Set(found.mutedCategories || []);
+                    state.mutedLoaded = true;
+                    state.minSeverity = found.minSeverity || 'info';
+                    renderCategories();
+                    renderMinSeverity();
+                }
+            } catch (e) {
+                // Network-level failure (zrok host stopped resolving while
+                // the page is still open). Surface ONE banner instead of
+                // letting the caller's silent catch eat it — the page is
+                // otherwise functionless until the tunnel is back.
+                if (isNetworkError(e)) showTunnelUnreachable();
+                /* otherwise swallow — page still works without subs list */
+            }
+        }
+
+        function renderDevices(subs, localId) {
+            var card = document.getElementById('devicesCard');
+            if (!card) return;
+            if (!subs.length) {
+                card.innerHTML = '<div class="empty-state">' + escapeHtml(BYD.i18n.t('notif.no_devices')) + '</div>';
+                return;
+            }
+            card.innerHTML = '';
+            subs.forEach(function (s) {
+                var row = document.createElement('div');
+                row.className = 'device-row';
+                var lastSeen = s.lastSeenAt
+                    ? new Date(s.lastSeenAt).toLocaleString(BYD.i18n.getLang())
+                    : BYD.i18n.t('notif.device_never');
+                var isThis = localId && s.id === localId;
+                // "(this device)" tag is rendered as a small subdued chip so
+                // the user can pick the right row to remove. It's also the
+                // signal removeDevice() uses to do a FULL local+server
+                // unsubscribe instead of the previous server-only path.
+                var thisDeviceTag = isThis
+                    ? ' <span class="device-row-self">' + escapeHtml(BYD.i18n.t('notif.device_this_device')) + '</span>'
+                    : '';
+                // pwa-init.js stores 'Browser' for desktop browsers; translate it here so stored rows follow.
+                var label = s.label === 'Browser' ? BYD.i18n.t('notif.device_browser') : s.label;
+                var btnLabel = isThis
+                    ? BYD.i18n.t('notif.device_remove_this')
+                    : BYD.i18n.t('notif.device_remove');
+                row.innerHTML =
+                    '<div class="device-row-top">' +
+                        '<div>' +
+                            '<div class="device-row-label">' + escapeHtml(label || BYD.i18n.t('notif.unnamed_device')) + thisDeviceTag + '</div>' +
+                            '<div class="device-row-meta">' + escapeHtml(BYD.i18n.t('notif.device_last_seen', {time: lastSeen})) + '</div>' +
+                        '</div>' +
+                        '<button class="notif-btn danger" data-id="' + escapeAttr(s.id) + '"' +
+                            (isThis ? ' data-self="1"' : '') + '>' +
+                            escapeHtml(btnLabel) + '</button>' +
+                    '</div>';
+                card.appendChild(row);
+            });
+            card.querySelectorAll('button[data-id]').forEach(function (b) {
+                b.addEventListener('click', function () {
+                    removeDevice(b.dataset.id, b.dataset.self === '1');
+                });
+            });
+        }
+
+        async function removeDevice(id, isThisDevice) {
+            if (!confirm(BYD.i18n.t('notif.remove_device_confirm'))) return;
+            try {
+                if (isThisDevice && window.OverdrivePush) {
+                    // Full unsubscribe path: clears the browser-side push
+                    // manager subscription AND the server row. Without this,
+                    // removing your own row used to leave the browser
+                    // holding a live subscription that any subsequent
+                    // /api/push/subscribe POST would resurrect server-side.
+                    await window.OverdrivePush.unsubscribe();
+                    await loadSubscriptions();
+                } else {
+                    // Peer-device removal: server-only is correct (we can't
+                    // reach into another phone's PushManager). The new
+                    // server-side tombstone (TOMBSTONE_WINDOW_MS) prevents
+                    // that device from re-subscribing silently — when its
+                    // pwa-init.js runs, postSubscription returns 410 and
+                    // the local self-heal aborts.
+                    var resp = await BYDAuth.fetch('/api/push/unsubscribe', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ id: id })
+                    });
+                    if (!resp.ok) {
+                        showStatus('error', BYD.i18n.t('notif.remove_device_failed'));
+                        return;
+                    }
+                    var body = null;
+                    try { body = await resp.json(); } catch (_) {}
+                    if (body && body.success === false) {
+                        showStatus('error', BYD.i18n.t('notif.remove_device_failed'));
+                        return;
+                    }
+                    await loadSubscriptions();
+                    // Tell the user the tombstone is in effect — without
+                    // this banner the user has no way to know that the peer
+                    // device is now blocked from silently re-registering
+                    // for the next 30 min, which is exactly the guarantee
+                    // they wanted when they clicked Remove.
+                    showStatus('ok', BYD.i18n.t('notif.remove_device_tombstoned'));
+                }
+            } catch (e) {
+                if (isNetworkError(e)) showTunnelUnreachable();
+                else showStatus('error', BYD.i18n.t('notif.remove_device_failed'));
+            }
+        }
+
+        var enableBtnEl = document.getElementById('enableBtn');
+        if (enableBtnEl) enableBtnEl.addEventListener('click', async function () {
+            hideStatus();
+            if (!ORIGIN_OK) return;
+            if (!window.OverdrivePush) {
+                showStatus('error', BYD.i18n.t('notif.pwa_not_loaded'));
+                return;
+            }
+            try {
+                var result = await window.OverdrivePush.requestAndSubscribe();
+                if (!result.ok) {
+                    // subscribe-failed is the only reason that carries a
+                    // browser-level DOMException — Samsung Internet without
+                    // GMS, Brave with shields, Edge when WNS is offline. The
+                    // user can't fix any of those from our UI, but they CAN
+                    // see why and try a different browser. For other reasons
+                    // (permission-denied, no-vapid-key, backend-unreachable,
+                    // register-failed) the static toast text is enough.
+                    var offline = isNetworkError({ message: result.error || '' });
+                    var reasonKey = {
+                        'permission-denied': 'notif.perm_denied',
+                        'permission-default': 'notif.perm_default',
+                        'no-vapid-key': 'notif.backend_not_ready',
+                        'backend-unreachable': offline ? 'notif.tunnel_unreachable' : 'notif.backend_not_ready',
+                        'register-failed': offline ? 'notif.tunnel_unreachable' : 'notif.register_failed'
+                    }[result.reason];
+                    if (result.reason === 'subscribe-failed' && result.error) {
+                        showStatus('error', BYD.i18n.t('notif.subscribe_browser_error', {error: result.error}));
+                    } else if (reasonKey) {
+                        showStatus('error', BYD.i18n.t(reasonKey));
+                        if (result.reason.indexOf('permission-') === 0) await refreshPermissionUI();
+                    } else {
+                        var reasonText = result.error ? (result.reason + ' (' + result.error + ')') : result.reason;
+                        showStatus('error', BYD.i18n.t('notif.enable_could_not', {reason: reasonText}));
+                    }
+                    return;
+                }
+                state.currentSubscriptionId = result.id;
+                await refreshPermissionUI();
+                await loadSubscriptions();
+                // loadSubscriptions re-renders when it resolves our row, but it
+                // early-returns if /subscriptions is unreachable (503/!ok). Paint
+                // here too so the just-enabled control leaves its disabled state
+                // even on that path — symmetric with the disable handler.
+                renderCategories();
+                renderMinSeverity();
+                showStatus('ok', BYD.i18n.t('notif.enable_success'));
+            } catch (e) {
+                // pwa-init's 30 s watchdog rejects with this code; show the retry hint instead.
+                if (e && e.message === 'subscribe-timeout') {
+                    showStatus('error', BYD.i18n.t('notif.register_failed'));
+                    return;
+                }
+                showStatus('error', BYD.i18n.t('notif.enable_failed', {error: (e && e.message ? e.message : e)}));
+            }
+        });
+
+        var disableBtnEl = document.getElementById('disableBtn');
+        if (disableBtnEl) disableBtnEl.addEventListener('click', async function () {
+            hideStatus();
+            try {
+                if (window.OverdrivePush) await window.OverdrivePush.unsubscribe();
+                state.currentSubscriptionId = null;
+                // Reset per-device prefs so the category toggles revert to the
+                // registry default paint and the min-importance control shows
+                // its disabled state — loadSubscriptions early-returns without a
+                // localId, so re-render both here.
+                state.mutedLoaded = false;
+                state.muted = new Set();
+                state.minSeverity = 'info';
+                await refreshPermissionUI();
+                await loadSubscriptions();
+                renderCategories();
+                renderMinSeverity();
+                showStatus('ok', BYD.i18n.t('notif.disabled_on_device'));
+            } catch (e) {
+                showStatus('error', BYD.i18n.t('notif.disable_failed', {error: (e && e.message ? e.message : e)}));
+            }
+        });
+
+        var testBtnEl = document.getElementById('testBtn');
+        if (testBtnEl) testBtnEl.addEventListener('click', async function () {
+            hideStatus();
+            try {
+                // Send this device's id so the server delivers the test ONLY
+                // here (and bypasses this device's mute/floor so the test isn't
+                // hidden by a default-muted category or a raised floor). Only
+                // include id when we actually have one — a JSON null would be
+                // read as the string "null" by the server's optString and match
+                // no device. With no id the server broadcasts to all, prefs
+                // honoured (the pre-existing behaviour).
+                var testBody = { severity: 'info' };
+                if (state.currentSubscriptionId) testBody.id = state.currentSubscriptionId;
+                var r = await BYDAuth.fetch('/api/push/test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(testBody)
+                });
+                if (r.status === 503) {
+                    showStatus('warn', BYD.i18n.t('notif.backend_not_initialized'));
+                    return;
+                }
+                if (!r.ok) {
+                    showStatus('error', BYD.i18n.t('notif.test_failed_http', {status: r.status}));
+                    return;
+                }
+                showStatus('ok', BYD.i18n.t('notif.test_sent'));
+            } catch (e) {
+                if (isNetworkError(e)) showTunnelUnreachable();
+                else showStatus('error', BYD.i18n.t('notif.test_failed', {error: (e && e.message ? e.message : e)}));
+            }
+        });
+
+        function escapeHtml(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+        function escapeAttr(s) { return escapeHtml(s); }
+
+        // ===== Notification Log tab wiring =====
+        // Lazy-load NOTIFLOG the first time the Log tab becomes active; refresh
+        // relative timestamps when returning to it.
+        function nlSyncChrome(activeId) {
+            if (activeId === 'log' && window.NOTIFLOG) {
+                if (!NOTIFLOG.loaded) NOTIFLOG.ensureLoaded();
+                else NOTIFLOG.load();
+            }
+        }
+        function nlIsVehicleSectionHash(h) {
+            return h === 'driveSideSection' || h === 'tyreLimitsSection';
+        }
+        function nlScrollToNotifSection() {
+            var id = window.__OT_NOTIF_SCROLL_TARGET;
+            if (!id) return;
+            var el = document.getElementById(id);
+            if (el && typeof el.scrollIntoView === 'function') {
+                try { el.scrollIntoView({ block: 'start', behavior: 'auto' }); }
+                catch (e) { el.scrollIntoView(true); }
+            }
+        }
+        function nlActivateVehicleTabAndScroll() {
+            var btn = document.querySelector('.bottom-tab[data-tab-target="vehicle"]');
+            if (btn) btn.click();
+            setTimeout(nlScrollToNotifSection, 0);
+        }
+        window.addEventListener('hashchange', function () {
+            var h = (location.hash || '').replace(/^#/, '');
+            if (!nlIsVehicleSectionHash(h)) return;
+            window.__OT_NOTIF_SCROLL_TARGET = h;
+            nlActivateVehicleTabAndScroll();
+        });
+        document.addEventListener('ot-tabs:active-changed', function (ev) {
+            var id = (ev && ev.detail) ? ev.detail.id : null;
+            if (id) nlSyncChrome(id);
+        });
+
+        // Resolve the active tab on load and sync Log chrome SYNCHRONOUSLY. Mirrors
+        // app-tabs: #hash (section ids already remapped to #vehicle in <head>),
+        // saved tab, then first manifest tab. app-tabs fires no event on mount.
+        function nlResolveInitialTab() {
+            try {
+                var tabs = window.OT_TABS || [];
+                function tabExists(id) { for (var i = 0; i < tabs.length; i++) { if (tabs[i].id === id) return true; } return false; }
+                var basename = (location.pathname || '').split('/').pop() || 'index';
+                var hash = (location.hash || '').replace(/^#/, '');
+                if (nlIsVehicleSectionHash(hash)) hash = 'vehicle';
+                var saved = null;
+                try { saved = localStorage.getItem('ot-active-tab-' + basename); } catch (e) {}
+                var activeNow = (hash && tabExists(hash)) ? hash
+                    : (saved && tabExists(saved)) ? saved
+                    : (tabs.length ? tabs[0].id : null);
+                if (activeNow) nlSyncChrome(activeNow);
+            } catch (e) { /* ignore */ }
+        }
+        nlResolveInitialTab();
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function () {
+                nlResolveInitialTab();
+                if (window.__OT_NOTIF_SCROLL_TARGET) setTimeout(nlScrollToNotifSection, 50);
+            });
+        } else if (window.__OT_NOTIF_SCROLL_TARGET) {
+            setTimeout(nlScrollToNotifSection, 50);
+        }
+
+        (async function () {
+            // Languages might not be available yet
+            await BYD.i18n.init();
+            await refreshPermissionUI();
+            await loadCategories();
+            if (state.backendReady) await loadSubscriptions();
+            // Paint the min-importance control once after load. loadSubscriptions
+            // already re-paints it when this device has a saved row; this covers
+            // the no-subscription-yet case (renders it in the disabled state).
+            renderMinSeverity();
+        })();
+    </script>
+</body>
+</html>

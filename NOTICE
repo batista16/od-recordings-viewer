@@ -1,0 +1,25 @@
+od-recordings-viewer
+====================
+
+This project serves OverDrive's Recordings web page, unmodified, from footage that
+OverDrive's SafeKeep feature uploaded to your own storage.
+
+OverDrive
+  https://github.com/yash-srivastava/Overdrive-release
+  Copyright (c) 2026 Yash Srivastava
+  Licensed under the MIT License (see upstream/LICENSE)
+
+Everything under upstream/web/ is OverDrive's web UI, copied byte for byte by
+tools/sync_upstream.py; upstream/UPSTREAM.json records the exact commit. The files in
+odviewer/library.py and odviewer/query.py are Python ports of the recordings index and
+filter logic in OverDrive's daemon (RecordingsIndex.java, RecordingsApiHandler.java),
+reimplemented so the page gets the same answers it gets from the car. Likewise,
+odviewer/timeline.py ports the daemon's timeline read model (TimelineData.java,
+TimelinePlan.java, SpanRules.java, SidecarTimeline.java) and odviewer/mp4.py its MP4 to
+fragmented-MP4/HLS repackaging (Mp4Header.java, Mp4Index.java, Fmp4Writer.java,
+ClipAudioTimeline.java, HlsPlaylists.java), for the Recordings page's Timeline view.
+
+Third-party libraries bundled inside OverDrive's web UI keep their own licences, as
+noted in their files.
+
+This project is not affiliated with or endorsed by OverDrive or BYD.

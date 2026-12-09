@@ -1,0 +1,609 @@
+{
+  "libraries": [
+    {
+      "name": "hls.js",
+      "version": "1.7.4",
+      "license": "Apache-2.0",
+      "url": "https://github.com/video-dev/hls.js"
+    },
+    {
+      "name": "2024 BYD Seal (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-seal-2e82d2aaaa3d47debf39b1160d3fe376",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Seal and the Shark"
+    },
+    {
+      "name": "2024 BYD Sealion 7 (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-sealion-7-4eb4a93ae47b47f4b213dd89a0ad89f0",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Sealion 7"
+    },
+    {
+      "name": "2024 BYD Seal U (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-seal-u-dda5d96fa79e42c290a279168126f247",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Seal U"
+    },
+    {
+      "name": "2024 BYD Seal U DM-i (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-seal-u-dm-i-e3a2ef09dcc547ccafe1687328ec05f0",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Seal U DM-i"
+    },
+    {
+      "name": "2024 BYD Dolphin (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-dolphin-e8f3cf54c0e545b1b290d7a55ca77fca",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Dolphin"
+    },
+    {
+      "name": "2024 BYD Atto 3 (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-atto-3-f7ef899186d445d48e4781ddfc84fddc",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Atto 3"
+    },
+    {
+      "name": "2024 BYD Atto 2 (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-atto-2-2e04b67017ed49e982a1f0737eb7f0ae",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Atto 2"
+    },
+    {
+      "name": "2022 BYD Han EV (facelift) (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2022-byd-han-ev-facelift-98b9fdf30fc742f39b8600f2cd3f4b49",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Han"
+    },
+    {
+      "name": "2024 BYD Tang (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-tang-0af7ffe7b3b64d7fb9e31d4f1bac10c1",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Tang"
+    },
+    {
+      "name": "2024 BYD M6 (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-m6-f388872a6cf744c4a75607b003fd7fcb",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the M6"
+    },
+    {
+      "name": "2024 BYD Seagull (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2024-byd-seagull-7ffd92188fcd43429545e5e0b12c416c",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Seagull"
+    },
+    {
+      "name": "2025 BYD Seal 5 DM-i (Chazor King Destroyer 05) (3D model)",
+      "author": "Ddiaz Design (https://sketchfab.com/ddiaz-design)",
+      "license": "CC-BY-NC-SA-4.0",
+      "url": "https://sketchfab.com/3d-models/2025-byd-seal-5-dm-i-chazor-king-destroyer-05-c3bdefa332384e95a9fd249d0abb25c3",
+      "source": "Converted, compressed and recoloured for OverDrive and rendered on the head unit; used for the Destroyer 05"
+    },
+    {
+      "name": "Filament and gltfio",
+      "version": "1.75.1",
+      "license": "Apache-2.0",
+      "url": "https://github.com/google/filament",
+      "source": "Custom Layouts' car renderer (official builds)"
+    },
+    {
+      "name": "Draco 3D Data Compression",
+      "license": "Apache-2.0",
+      "url": "https://github.com/google/draco",
+      "source": "The web UI's model decoder (web/shared/vendor/draco), and the reference consulted for OverDrive's own Kotlin decoder"
+    },
+    {
+      "name": "Barlow",
+      "license": "OFL-1.1",
+      "url": "https://github.com/jpt/barlow",
+      "source": "Copyright 2017 The Barlow Project Authors; the glass widgets' and the launcher's typeface (glass/OFL.txt)"
+    }
+  ],
+  "contributors": [
+    {
+      "name": "deboiph",
+      "github": "deboiph"
+    },
+    {
+      "name": "Nicolas Grandchamp",
+      "github": "grandchamp"
+    },
+    {
+      "name": "boredgamer542",
+      "github": "boredgamer542"
+    },
+    {
+      "name": "Giovanni Mirulla",
+      "github": "giovannimirulla"
+    },
+    {
+      "name": "Galalike",
+      "github": "Galalike"
+    },
+    {
+      "name": "jkaberg",
+      "github": "jkaberg"
+    },
+    {
+      "name": "Chiira",
+      "github": "IOKernel"
+    },
+    {
+      "name": "tiagoclc",
+      "github": "tiagoclc"
+    },
+    {
+      "name": "Marlon Chalegre",
+      "github": "marlonchalegre"
+    },
+    {
+      "name": "Pål Kristensen",
+      "github": "paalkr"
+    },
+    {
+      "name": "Thiago Costa",
+      "github": "ThiagoCAltoe"
+    },
+    {
+      "name": "Saleh Ibrahim",
+      "github": "Slh-Ibrahim"
+    },
+    {
+      "name": "Shaun Eccles-Smith",
+      "github": "shauneccles"
+    },
+    {
+      "name": "Paul Hepple",
+      "github": "MetalHepple"
+    },
+    {
+      "name": "Cédric",
+      "github": "Kiroha"
+    },
+    {
+      "name": "Dmitry",
+      "github": "Dmitrijsmok"
+    },
+    {
+      "name": "Francesco",
+      "github": "francescodoffizi"
+    },
+    {
+      "name": "Chris Hemmings",
+      "github": "chris-hemmings"
+    },
+    {
+      "name": "Salty",
+      "github": "UnrealSalty"
+    },
+    {
+      "name": "mustafabulbul1986",
+      "github": "mustafabulbul1986"
+    },
+    {
+      "name": "CongHoang",
+      "github": "conghoang"
+    },
+    {
+      "name": "Zalman",
+      "github": "HTTPS1121"
+    },
+    {
+      "name": "Caio Trevisan",
+      "github": "caiocezart"
+    },
+    {
+      "name": "Taha Zahit Hakyemez",
+      "github": "TahaZahit"
+    },
+    {
+      "name": "Obegg",
+      "github": "Obegg"
+    },
+    {
+      "name": "Issen Software Group",
+      "github": "AA-EION"
+    },
+    {
+      "name": "mfinity168",
+      "github": "mfinity168"
+    },
+    {
+      "name": "amitmas",
+      "github": "amitmas"
+    },
+    {
+      "name": "ccarrebdl",
+      "github": "ccarrebdl"
+    },
+    {
+      "name": "Joan Montané",
+      "github": "jmontane"
+    },
+    {
+      "name": "Supra66",
+      "github": "Supra66"
+    },
+    {
+      "name": "Adalberto Taylor",
+      "github": "DawTaylor"
+    },
+    {
+      "name": "FreeZone",
+      "github": "FreeZoneAT"
+    },
+    {
+      "name": "RichRadd",
+      "github": "RichRadd"
+    },
+    {
+      "name": "DEOVAN ZANOL",
+      "github": "deovan"
+    },
+    {
+      "name": "reboxer",
+      "github": "reboxer"
+    },
+    {
+      "name": "Stefan Azarić",
+      "github": "azaricstefan"
+    },
+    {
+      "name": "João Batista",
+      "github": "batista16"
+    },
+    {
+      "name": "phantasma2983",
+      "github": "phantasma2983"
+    },
+    {
+      "name": "Joel Ireland",
+      "github": "aotearoait"
+    }
+  ],
+  "supporters": [
+    {
+      "name": "Timothy Ngui",
+      "tier": "hallOfFame"
+    },
+    {
+      "name": "choyr",
+      "tier": "diamond"
+    },
+    {
+      "name": "Huijuan Xie",
+      "tier": "diamond"
+    },
+    {
+      "name": "Hoai Son Nguyen",
+      "tier": "diamond"
+    },
+    {
+      "name": "MCox",
+      "tier": "platinum",
+      "count": 2
+    },
+    {
+      "name": "priank10",
+      "tier": "platinum"
+    },
+    {
+      "name": "Cedric Carre",
+      "tier": "platinum"
+    },
+    {
+      "name": "Daniel Tabuica",
+      "tier": "platinum"
+    },
+    {
+      "name": "Amarildo Souza",
+      "tier": "platinum",
+      "count": 4
+    },
+    {
+      "name": "Adrian b",
+      "tier": "gold"
+    },
+    {
+      "name": "stevendegiorgio-star",
+      "tier": "gold"
+    },
+    {
+      "name": "James Cruz",
+      "tier": "gold"
+    },
+    {
+      "name": "Muhammed AKYUZ",
+      "tier": "gold",
+      "count": 2
+    },
+    {
+      "name": "Mauro Manco",
+      "tier": "gold"
+    },
+    {
+      "name": "Diogo Goncalves",
+      "tier": "gold"
+    },
+    {
+      "name": "Fermin Rodriguez",
+      "tier": "gold"
+    },
+    {
+      "name": "Paul Gotzl",
+      "tier": "gold"
+    },
+    {
+      "name": "Terence Jether Naparan",
+      "tier": "gold"
+    },
+    {
+      "name": "Khanh Nguyen",
+      "tier": "gold"
+    },
+    {
+      "name": "Julio Pastor Casares",
+      "tier": "gold"
+    },
+    {
+      "name": "Benjamin Chua",
+      "tier": "gold"
+    },
+    {
+      "name": "Jan Bleckmann",
+      "tier": "silver",
+      "count": 2
+    },
+    {
+      "name": "Wajdi Bsoul",
+      "tier": "silver"
+    },
+    {
+      "name": "Tejas Isamaliya",
+      "tier": "silver"
+    },
+    {
+      "name": "AllysonBraga",
+      "tier": "silver"
+    },
+    {
+      "name": "Aussadayut Ubonkan",
+      "tier": "silver"
+    },
+    {
+      "name": "Nicolas Vollmar",
+      "tier": "silver"
+    },
+    {
+      "name": "John Shea",
+      "tier": "silver"
+    },
+    {
+      "name": "Xavier Colin",
+      "tier": "silver"
+    },
+    {
+      "name": "aa b",
+      "tier": "silver"
+    },
+    {
+      "name": "Miguel Eiras Franco",
+      "tier": "silver"
+    },
+    {
+      "name": "Lachlan Haase",
+      "tier": "silver"
+    },
+    {
+      "name": "Jason Chatterton",
+      "tier": "silver"
+    },
+    {
+      "name": "Jose Souza",
+      "tier": "silver"
+    },
+    {
+      "name": "Jeffrey Poon",
+      "tier": "silver"
+    },
+    {
+      "name": "Oson Oh",
+      "tier": "silver"
+    },
+    {
+      "name": "Jung Jang",
+      "tier": "silver"
+    },
+    {
+      "name": "Mohammed Sadik Parappady",
+      "tier": "silver"
+    },
+    {
+      "name": "Simon Ling",
+      "tier": "bronze"
+    },
+    {
+      "name": "Oizopower",
+      "tier": "bronze"
+    },
+    {
+      "name": "Eugene Teo Jin Kiat",
+      "tier": "bronze"
+    },
+    {
+      "name": "Syed Arslan Haider",
+      "tier": "bronze"
+    },
+    {
+      "name": "Mars Zafra",
+      "tier": "bronze"
+    },
+    {
+      "name": "Felipe De Oliveira",
+      "tier": "bronze"
+    },
+    {
+      "name": "Patrick Sperling",
+      "tier": "bronze"
+    },
+    {
+      "name": "Alexander Rikmanis",
+      "tier": "bronze"
+    },
+    {
+      "name": "Toms Kinkel",
+      "tier": "bronze"
+    },
+    {
+      "name": "Federico Valsania",
+      "tier": "bronze"
+    },
+    {
+      "name": "Alexandre Neves",
+      "tier": "bronze"
+    },
+    {
+      "name": "김재환",
+      "tier": "bronze"
+    },
+    {
+      "name": "Azham",
+      "tier": "bronze"
+    },
+    {
+      "name": "Werner Wagener",
+      "tier": "bronze"
+    },
+    {
+      "name": "Gerald Montero",
+      "tier": "bronze",
+      "count": 2
+    },
+    {
+      "name": "Carlos Medina",
+      "tier": "bronze"
+    },
+    {
+      "name": "José Carlos",
+      "tier": "bronze"
+    },
+    {
+      "name": "Stefano Ceccon",
+      "tier": "bronze"
+    },
+    {
+      "name": "Renato Veiga",
+      "tier": "bronze"
+    },
+    {
+      "name": "Hooi Jack",
+      "tier": "bronze",
+      "count": 2
+    },
+    {
+      "name": "Ioannis Kazakopoulos",
+      "tier": "bronze"
+    },
+    {
+      "name": "Isara Limpetngam",
+      "tier": "bronze"
+    },
+    {
+      "name": "Muhammad Azham Abu Rahman",
+      "tier": "bronze",
+      "count": 2
+    },
+    {
+      "name": "Freddy Liaw",
+      "tier": "bronze"
+    },
+    {
+      "name": "Davide Borghetti",
+      "tier": "bronze"
+    },
+    {
+      "name": "Bartlomiej Jedrzejczyk",
+      "tier": "bronze"
+    },
+    {
+      "name": "Jose Souza",
+      "tier": "bronze"
+    },
+    {
+      "name": "Jacques Millard",
+      "tier": "bronze",
+      "count": 2
+    },
+    {
+      "name": "Andrea Enrico Rossi",
+      "tier": "bronze"
+    },
+    {
+      "name": "Carios Medina",
+      "tier": "bronze"
+    },
+    {
+      "name": "Fabien Charles",
+      "tier": "bronze"
+    },
+    {
+      "name": "Vitaly Artemyev",
+      "tier": "bronze"
+    },
+    {
+      "name": "Giuseppe Gelmini",
+      "tier": "bronze"
+    },
+    {
+      "name": "Ross Ellwood",
+      "tier": "bronze"
+    },
+    {
+      "name": "Sevki Akdemir",
+      "tier": "bronze"
+    },
+    {
+      "name": "Chi Lung Ng",
+      "tier": "bronze"
+    },
+    {
+      "name": "Rafael Romano",
+      "tier": "bronze"
+    },
+    {
+      "name": "Christian Krippner",
+      "tier": "bronze"
+    },
+    {
+      "name": "Evangelos Gkigkoudis",
+      "tier": "bronze"
+    },
+    {
+      "name": "Cesar Martin Ruiz",
+      "tier": "bronze"
+    },
+    {
+      "name": "Benjamin Monlina Blanco",
+      "tier": "bronze"
+    },
+    {
+      "name": "Jon Slattery",
+      "tier": "bronze"
+    },
+    {
+      "name": "Muhammad Azham",
+      "tier": "bronze"
+    }
+  ]
+}

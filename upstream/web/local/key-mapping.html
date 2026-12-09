@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title data-i18n="app.key_mapping_title">Key Mapping - OverDrive</title>
+    <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#00876C">
+    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
+    <!--
+      Bottom-tab manifest — two task-based tabs:
+        Bindings — the enable switch + list of current key bindings
+        Add      — capture a key + pick the action it should fire
+    -->
+    <script>
+        window.OT_TABS = [
+            { id: 'bindings', label: 'Bindings', i18n: 'keymap.tab_bindings', svg: '<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h10"/>', readOnly: true },
+            { id: 'add',      label: 'Add',      i18n: 'keymap.tab_add',      svg: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>', readOnly: true }
+        ];
+        window.OT_setActiveTab = function (id) {
+            var btn = document.querySelector('.bottom-tabs .bottom-tab[data-tab-target="' + id + '"]');
+            if (btn) { btn.click(); return true; }
+            return false;
+        };
+    </script>
+    <script src="../shared/app-tabs.js?v=4"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <style>
+        /* Summary tile (mock status hero): icon | master switch row (title + ON/OFF badge over
+           the description) | switch. app-shell.js mirrors #kmStatusBadge into .is-off. */
+        .km-hero > .setting-row {
+            grid-column: 2 / -1;
+            grid-row: 1;
+            min-width: 0;
+            margin: 0;
+            padding: 0;
+            border-bottom: 0;
+        }
+        .km-hero .setting-info { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+        .km-hero .setting-info > .setting-name {
+            flex: 0 1 auto;
+            min-width: 0;
+            margin-right: 12px;
+            font-size: var(--fs-headline);
+            font-weight: 700;
+            line-height: 1.2;
+            overflow-wrap: break-word;
+            word-wrap: break-word;
+        }
+        [dir="rtl"] .km-hero .setting-info > .setting-name { margin-right: 0; margin-left: 12px; }
+        .km-hero .setting-info > .status-badge { flex: none; margin: 4px 0; }
+        .km-hero .setting-info > .setting-desc {
+            flex: 0 0 100%;
+            min-width: 0;
+            margin-top: 6px;
+            font-size: var(--fs-label);
+            overflow-wrap: break-word;
+            word-wrap: break-word;
+        }
+        /* The switch stays beside the text on phones. */
+        @media (max-width: 768px) {
+            .km-hero > .setting-row { flex-direction: row; align-items: center; }
+            .km-hero > .setting-row > * + * { margin-top: 0; }
+            .km-hero > .setting-row > .setting-control { width: auto; margin-left: 16px; margin-right: 0; }
+            [dir="rtl"] .km-hero > .setting-row > .setting-control { margin-left: 0; margin-right: 16px; }
+        }
+        @media (max-width: 480px) {
+            .km-hero .setting-info > .setting-name { font-size: var(--fs-title); }
+        }
+
+        /* Capture box (native contract: #kmCaptureBox + .armed) — shows the last hardware key
+           the user pressed while arming. JetBrains Mono keycode, sized for a phone in a car cradle. */
+        .km-capture {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px; /* Chrome 58 ignores gap — vertical fallback added below */
+            margin: 14px 0;
+            padding: 22px 16px;
+            border: 1px dashed var(--outline);
+            border-radius: var(--radius-md);
+            background: var(--well);
+            text-align: center;
+        }
+        .km-capture > * + * { margin-top: 6px; }
+        .km-capture.armed { border-style: solid; border-color: var(--primary); background: var(--primary-soft); }
+        .km-capture .km-keycode {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 40px;
+            font-weight: 700;
+            color: var(--primary);
+            line-height: 1;
+        }
+        .km-capture .km-caphint { font-size: var(--fs-caption); color: var(--on-surface-variant); }
+        /* Binding tiles (automations step-tile look): primary bar, key-code chip, action + press
+           detail, press tag, switch, tonal edit / delete. Quick-control rows share the tile. */
+        .km-binding {
+            display: flex;
+            align-items: center;
+            padding: 10px 12px;
+            border-left: 3px solid var(--primary);
+            border-radius: var(--radius-md);
+            background-color: var(--well);
+            color: var(--on-surface);
+        }
+        [dir="rtl"] .km-binding { border-left: 0; border-right: 3px solid var(--primary); }
+        /* Chrome 58 has no flex `gap` (Chrome 84): sibling margins instead. */
+        .km-binding > * + * { margin-left: 12px; }
+        [dir="rtl"] .km-binding > * + * { margin-left: 0; margin-right: 12px; }
+        #kmQcList > .km-binding > span { flex: 1 1 auto; min-width: 0; font-size: var(--fs-body); overflow-wrap: break-word; word-wrap: break-word; }
+        #kmQcList > .km-binding > .btn { flex: none; }
+        #kmList > .km-binding {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+            grid-column-gap: 12px;
+            grid-row-gap: 8px;
+        }
+        #kmList > .km-binding + .km-binding { margin-top: 8px; }
+        #kmList > .km-binding > * + * { margin-left: 0; margin-right: 0; }
+        .km-binding .km-key {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 48px;
+            height: 40px;
+            padding: 0 10px;
+            border-radius: var(--radius-sm);
+            background-color: var(--primary-soft);
+            color: var(--primary);
+            font-family: 'JetBrains Mono', monospace;
+            font-size: var(--fs-body);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+        .km-binding .km-meta { min-width: 0; }
+        .km-binding .km-meta .km-action {
+            color: var(--on-surface);
+            font-size: var(--fs-body);
+            font-weight: 600;
+            line-height: 1.3;
+            overflow-wrap: break-word;
+            word-wrap: break-word;
+        }
+        .km-binding .km-meta .km-sub {
+            margin-top: 2px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            line-height: 1.4;
+            overflow-wrap: break-word;
+            word-wrap: break-word;
+        }
+        .km-press-pill {
+            justify-self: start;
+            min-width: 0;
+            max-width: 100%;
+            padding: 4px 10px;
+            border-radius: var(--radius-xs);
+            background-color: var(--well-2);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-weight: 600;
+            line-height: 1.3;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            overflow-wrap: break-word;
+            word-wrap: break-word;
+        }
+        #kmList .btn.btn-icon {
+            width: 40px;
+            height: 40px;
+            min-width: 0;
+            padding: 0;
+            border: 0;
+            border-radius: var(--radius-full);
+            background-color: var(--well-2);
+            color: var(--on-surface-variant);
+        }
+        #kmList .btn.btn-icon:hover { background-color: var(--well-2); color: var(--on-surface); }
+        #kmList .btn.btn-icon.btn-danger-ghost,
+        #kmList .btn.btn-icon.btn-danger-ghost:hover { background-color: var(--danger-soft); color: var(--danger); }
+        @supports ((-webkit-backdrop-filter: none) or (backdrop-filter: none)) {
+            #kmList .btn.btn-icon { -webkit-backdrop-filter: none; backdrop-filter: none; }
+        }
+        @media (pointer: coarse) {
+            #kmList .btn.btn-icon { width: 44px; height: 44px; }
+        }
+        :root[data-android-embed="1"] #kmList .btn.btn-icon { width: 56px; height: 56px; }
+        /* Narrow: key chip + action on the first line; tag, switch and buttons on the second. */
+        @media (max-width: 1023px) {
+            #kmList > .km-binding { grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
+            #kmList > .km-binding > .km-key { grid-column: 1; grid-row: 1; }
+            #kmList > .km-binding > .km-meta { grid-column: 2 / -1; grid-row: 1; }
+            #kmList > .km-binding > .km-press-pill { grid-column: 1 / 3; grid-row: 2; }
+            #kmList > .km-binding > .toggle-switch { grid-column: 3; grid-row: 2; }
+            #kmList > .km-binding > .btn-icon { grid-column: 4; grid-row: 2; }
+            #kmList > .km-binding > .btn-danger-ghost { grid-column: 5; }
+        }
+
+        .km-adv-warn {
+            display: flex;
+            align-items: flex-start;
+            margin-top: 12px;
+            padding: 12px 14px;
+            border-radius: var(--radius-md);
+            background-color: var(--warning-soft);
+            color: var(--on-surface);
+            font-size: var(--fs-label);
+            line-height: 1.5;
+        }
+        /* Chrome 58 gap fallback — keep the warning icon off its text. */
+        .km-adv-warn > * + * { margin-left: 10px; }
+        [dir="rtl"] .km-adv-warn > * + * { margin-left: 0; margin-right: 10px; }
+        .km-adv-warn svg { width: 18px; height: 18px; flex: none; color: var(--warning); margin-top: 1px; }
+        /* Accessibility / restart notes: warning tint; a neutral well while the service starts. */
+        .km-note.info-box-framed { border: 0; background-color: var(--warning-soft); color: var(--on-surface); }
+        .km-note .info-icon { stroke: var(--warning); }
+        .km-note.km-note-info { background-color: var(--well); }
+        .km-note.km-note-info .info-icon { stroke: var(--primary); }
+        /* Uniform width for every dropdown in the Add form so the right-hand control column
+           lines up; stacked rows (768px and below) let them fill the row instead. */
+        @media (min-width: 769px) {
+            #kmKnownButton, #kmPressType, #kmActionKind, #kmCuratedAction, #kmPayload, #kmOpenApp, #kmClipPreset {
+                width: 240px;
+                max-width: 100%;
+            }
+        }
+        :root[data-android-embed="1"] .setting-control > .select-control { min-height: 56px; }
+        /* Double-tap speed read-out beside its slider; sliders fill stacked rows. */
+        .km-dt-val { display: inline-block; min-width: 40px; margin-left: 10px; text-align: right; font-variant-numeric: tabular-nums; }
+        [dir="rtl"] .km-dt-val { margin-left: 0; margin-right: 10px; text-align: left; }
+        @media (max-width: 768px) {
+            .km-dt-ctl > .slider,
+            #kmClipCustomWrap .slider-control > .slider { flex: 1 1 auto; width: auto; min-width: 0; }
+        }
+        /* Sequence steps — numbered actions the user has chained, as small step tiles. */
+        .km-steps { display: flex; flex-direction: column; margin-top: 14px; }
+        /* Chrome 58 gap fallback — vertical spacing between step tiles. */
+        .km-steps > * + * { margin-top: 8px; }
+        .km-step {
+            display: flex;
+            align-items: center;
+            min-height: 48px;
+            padding: 4px 6px 4px 12px;
+            border-left: 3px solid var(--primary);
+            border-radius: var(--radius-md);
+            background-color: var(--well);
+            color: var(--on-surface);
+            font-size: var(--fs-label);
+        }
+        [dir="rtl"] .km-step { padding: 4px 12px 4px 6px; border-left: 0; border-right: 3px solid var(--primary); }
+        /* Chrome 58 gap fallback — step text off the reorder / remove buttons. */
+        .km-step > * + * { margin-left: 8px; }
+        [dir="rtl"] .km-step > * + * { margin-left: 0; margin-right: 8px; }
+        .km-step span { flex: 1 1 auto; min-width: 0; overflow-wrap: break-word; word-wrap: break-word; }
+        /* Reorder arrows + remove ✕: round tonal buttons (remove in the danger tone);
+           arrows dim and stop responding at the ends. */
+        .km-step-move,
+        .km-step-x {
+            display: flex;
+            flex: none;
+            align-items: center;
+            justify-content: center;
+            width: 40px;
+            height: 40px;
+            padding: 0;
+            border: 0;
+            border-radius: var(--radius-full);
+            background-color: var(--well-2);
+            color: var(--on-surface-variant);
+            font-size: 18px;
+            line-height: 1;
+            cursor: pointer;
+        }
+        .km-step-x { background-color: var(--danger-soft); color: var(--danger); font-size: 22px; }
+        .km-step-move:disabled { opacity: 0.38; cursor: default; }
+        @media (hover: hover) {
+            .km-step-move:not(:disabled):hover { color: var(--primary); }
+        }
+        @media (pointer: coarse) {
+            .km-step-move, .km-step-x { width: 44px; height: 44px; }
+        }
+        :root[data-android-embed="1"] .km-step-move,
+        :root[data-android-embed="1"] .km-step-x { width: 56px; height: 56px; }
+        /* Disabled binding: neutral bar and chip, muted action; the sub-line also says so. */
+        .km-binding.km-disabled { border-left-color: var(--outline-variant); }
+        [dir="rtl"] .km-binding.km-disabled { border-right-color: var(--outline-variant); }
+        .km-binding.km-disabled .km-key { background-color: var(--well-2); color: var(--on-surface-variant); }
+        .km-binding.km-disabled .km-meta .km-action { color: var(--on-surface-variant); }
+        /* Binding-row switch: full-size M3 switch (no longer scaled down to a small target). */
+        .toggle-switch-sm { flex: none; }
+        /* Empty state (this page does not load automations.css). */
+        .empty-state { text-align: center; padding: 40px 24px; color: var(--on-surface-variant); }
+        .empty-state svg { display: block; width: 48px; height: 48px; margin: 0 auto 16px; color: var(--outline); }
+        .empty-state p { margin: 0 0 6px; color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; }
+        .empty-state .empty-state-hint { max-width: 46ch; margin: 0 auto 20px; color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 400; }
+    </style>
+</head>
+<body class="r-settings">
+    <div class="app-layout">
+        <div id="app-shell-mount"></div>
+        <main class="main-content">
+            <div class="mobile-header">
+                <button class="menu-toggle" onclick="toggleSidebar()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                </button>
+                <span style="font-weight:600;" data-i18n="nav.key_mapping">Key Mapping</span>
+                <div style="width:40px;"></div>
+            </div>
+
+            <header class="page-header">
+                <h1 class="page-title" data-i18n="keymap.page_title">Key Mapping</h1>
+                <div class="header-actions"></div>
+            </header>
+
+            <!-- Summary tile above the section tabs (mock status hero): the master switch row with
+                 the ON/OFF badge, moved here from the header so phones and the car show it too. -->
+            <div class="r-hero km-hero" data-hero-badge="kmStatusBadge">
+                <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h10"/></svg></span>
+                <div class="setting-row">
+                    <div class="setting-info">
+                        <div class="setting-name r-hero-title" data-i18n="keymap.enable">Enable key mapping</div>
+                        <span class="status-badge inactive" id="kmStatusBadge" data-i18n="keymap.badge_off">OFF</span>
+                        <div class="setting-desc r-hero-sub" data-i18n="keymap.enable_desc">Master switch. When off, all hardware buttons behave exactly as stock — no key is intercepted.</div>
+                    </div>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="kmEnable" onchange="KM.saveConfig()">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="page-body">
+                <!-- ===== BINDINGS TAB ===== -->
+
+                <!-- Accessibility-not-enabled warning: key filtering is inert
+                     until the OS accessibility service is switched on. -->
+                <div class="card" data-tab="bindings" id="kmA11yCard" style="display:none;">
+                    <div class="card-body">
+                        <!-- ACTIONABLE state: the service is not enabled and the user must turn it
+                             on. Mutually exclusive with #kmA11yPending below — updateA11yCard()
+                             shows exactly one, and hides the settings button in the pending case
+                             (there is nothing to go and change). Both need ids for that. -->
+                        <div class="info-box-note info-box-framed km-note" id="kmA11yNeeded">
+                            <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="#ffb300" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            <div data-i18n="keymap.a11y_needed">Key mapping needs the OverDrive accessibility service turned on to intercept hardware buttons. Bindings are saved but won't fire until you enable it.</div>
+                        </div>
+                        <!-- Shown INSTEAD of the amber note when the service is enabled but the
+                             system hasn't finished starting it — the normal window right after a
+                             car power-on, which clears on its own. -->
+                        <div class="info-box-note info-box-framed km-note km-note-info" id="kmA11yPending" style="display:none;">
+                            <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="#03a9f4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                            <div data-i18n="keymap.a11y_pending">The service is enabled and starting up — hardware buttons become active in a few seconds. No action needed.</div>
+                        </div>
+                        <button class="btn btn-primary" id="kmA11yOpenBtn" onclick="KM.openA11ySettings()" style="width:100%;margin-top:12px;">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                            <span data-i18n="keymap.open_a11y">Open accessibility settings</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="card" data-tab="bindings" id="kmReplayRestartCard" style="display:none;">
+                    <div class="card-body">
+                        <div class="info-box-note info-box-framed km-note">
+                            <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="#ffb300" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            <div data-i18n="keymap.clip_restart_required">Instant replay is saved. The full window becomes available after a cold restart of Camera daemon from Daemons. The current dashcam recording was not interrupted.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card" data-tab="bindings">
+                    <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.allow_advanced">Advanced actions</div>
+                                <div class="setting-desc" data-i18n="keymap.allow_advanced_desc">Allow bindings that run a raw shell command. Leave off unless you know exactly what you're sending.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="kmAllowAdvanced" onchange="KM.saveConfig()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.double_tap_window">Double-tap speed</div>
+                                <div class="setting-desc" data-i18n="keymap.double_tap_window_desc">How long to wait for a second tap before a double-tap binding gives up and the single-tap fires. Raise it if your double-taps often trigger the single action; lower it if a single tap feels laggy.</div>
+                            </div>
+                            <div class="setting-control km-dt-ctl" style="display:flex;align-items:center;">
+                                <input type="range" class="slider" id="kmDoubleTapWindow" min="250" max="1500" step="50"
+                                       oninput="KM.onDoubleTapWindowInput()" onchange="KM.onDoubleTapWindowChange()"
+                                       style="vertical-align:middle;">
+                                <span id="kmDoubleTapWindowVal" class="km-dt-val">0.5s</span>
+                            </div>
+                        </div>
+                        <!-- Shared driver-cluster size, injected by cluster-projection.js.
+                             Writes blindspot.clusterSizeProfile — the SAME setting the map +
+                             blind-spot use, and the "Cast app to cluster" binding. Shown here
+                             so a user binding a cluster cast can match it to their cluster. -->
+                        <div id="kmClusterSizeMount"></div>
+                    </div>
+                </div>
+
+                <div class="card" data-tab="bindings">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h10"/></svg>
+                            <span data-i18n="keymap.list_title">Your bindings</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div id="kmList"></div>
+                        <div id="kmEmpty" class="empty-state" style="display:none;">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M7 13h10"/></svg>
+                            <p data-i18n="keymap.empty_p">No key bindings yet.</p>
+                            <p class="empty-state-hint" data-i18n="keymap.empty_hint">Switch to the Add tab, press a hardware button to capture it, then choose what it should do.</p>
+                            <button class="btn btn-primary" onclick="KM.goAdd()" data-i18n="keymap.add_binding">Add binding</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ===== ADD TAB ===== -->
+                <div class="card" data-tab="add">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                            <span id="kmAddTitle" data-i18n="keymap.add_title">Add a binding</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <!-- Easiest path: pick a known steering-wheel / dash button
+                             by name. Populated from the known BYD keycode map in
+                             key-mapping.js, so no capture is needed. Selecting one
+                             fills the keycode (and press type for long-press-only
+                             buttons). Capture + manual entry remain below for any
+                             button not in the list. -->
+                        <div class="setting-row" style="margin-top:4px;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.known_button">Button</div>
+                            </div>
+                            <div class="setting-control">
+                                <select id="kmKnownButton" class="select-control" onchange="KM.onKnownButtonChange()"></select>
+                            </div>
+                        </div>
+
+                        <!-- Secondary path: shown only when "Custom / capture" is
+                             chosen in the Button dropdown. Capture a key that isn't
+                             in the known list, or type its keycode. -->
+                        <div id="kmCustomKeyWrap" style="display:none;">
+                            <div class="setting-hint" style="margin:12px 0 4px;" data-i18n="keymap.capture_hint">Tap “Capture”, then press the steering-wheel or dash button. Some buttons are handled by the car's firmware and never reach here — if nothing appears, enter its keycode below.</div>
+
+                            <div class="km-capture" id="kmCaptureBox">
+                                <div class="km-keycode" id="kmCapKeycode">—</div>
+                                <div class="km-caphint" id="kmCapHint" data-i18n="keymap.capture_idle">No key captured</div>
+                            </div>
+                            <button class="btn btn-secondary" id="kmCaptureBtn" onclick="KM.toggleCapture()" style="width:100%;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+                                <span id="kmCaptureBtnLabel" data-i18n="keymap.capture">Capture a key</span>
+                            </button>
+
+                            <div class="md-field" style="margin-top:16px;">
+                                <div class="md-field-box">
+                                    <input type="number" class="md-input" id="kmManualKeycode" placeholder=" " inputmode="numeric">
+                                    <label class="md-label" for="kmManualKeycode" data-i18n="keymap.manual_keycode">Or enter a keycode</label>
+                                </div>
+                                <span class="md-supporting" data-i18n="keymap.manual_keycode_help">Android KeyEvent code, e.g. 87 = next track, 88 = previous.</span>
+                            </div>
+                        </div>
+
+                        <!-- Buttons whose stock function the car runs itself (KM NATIVE_SIDE_EFFECT_CODES). -->
+                        <div class="setting-hint" id="kmNativeSideEffectWarn" role="note" style="display:none;margin:12px 0 4px;color:var(--warning);" data-i18n="keymap.native_side_effect_warn"></div>
+
+                        <div class="setting-row" style="margin-top:8px;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.press_type">Press type</div>
+                            </div>
+                            <div class="setting-control">
+                                <select id="kmPressType" class="select-control" onchange="KM.onPressTypeChange()">
+                                    <option value="single" data-i18n="keymap.press_single">Single press</option>
+                                    <option value="double" data-i18n="keymap.press_double">Double press</option>
+                                    <option value="long" data-i18n="keymap.press_long">Long press</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Block-native-single: only meaningful for a DOUBLE-press
+                             binding. Off (default) = the button's native single-click
+                             still fires on the first tap (then the double promotes). On
+                             = the native single is suppressed; a lone tap is replayed
+                             after the double window so the button still works. Shown
+                             only when Press type = double (toggled in onPressTypeChange). -->
+                        <div class="setting-row" id="kmBlockNativeRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.block_native_single">Block single-click action</div>
+                                <div class="setting-desc" data-i18n="keymap.block_native_single_desc">Stop the button's normal single-click from firing before your double-click action. A single tap still works, just after a short delay.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="kmBlockNativeSingle">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.action">Action</div>
+                            </div>
+                            <div class="setting-control">
+                                <select id="kmActionKind" class="select-control" onchange="KM.onKindChange()">
+                                    <option value="curated" data-i18n="keymap.kind_curated">Vehicle action</option>
+                                    <option value="openApp" data-i18n="keymap.kind_open_app">Open app</option>
+                                    <option value="shell" id="kmShellOption" data-i18n="keymap.kind_shell">Advanced: shell</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <!-- Curated picker: an action + (optional) payload. The
+                             action list is built in JS from CURATED so the
+                             daemon's catalog stays the single source of truth. -->
+                        <div id="kmCuratedWrap">
+                            <div class="setting-row">
+                                <div class="setting-info"><div class="setting-name" data-i18n="keymap.curated_action">Vehicle action</div></div>
+                                <div class="setting-control">
+                                    <select id="kmCuratedAction" class="select-control" onchange="KM.onCuratedChange()"></select>
+                                </div>
+                            </div>
+                            <div class="setting-row" id="kmPayloadRow" style="border-bottom:none;">
+                                <div class="setting-info"><div class="setting-name" data-i18n="keymap.value">Value</div></div>
+                                <div class="setting-control">
+                                    <select id="kmPayload" class="select-control"></select>
+                                </div>
+                            </div>
+                            <div class="setting-hint" id="kmVoiceAssistantHint" style="display:none;margin:12px 0 4px;" data-i18n="keymap.voice_assistant_hint">Starts a voice command, the same as saying “OverDrive”. Works while the voice assistant is turned on in Assistant settings and the car is on.</div>
+
+                            <!-- Instant replay has two numeric dimensions instead
+                                 of the regular one-value payload. Presets cover the
+                                 common windows; Custom reveals both whole-second
+                                 sliders. Only beforeSeconds/afterSeconds are saved. -->
+                            <div id="kmClipWindowWrap" style="display:none;">
+                                <div class="setting-row">
+                                    <div class="setting-info"><div class="setting-name" data-i18n="keymap.clip_window">Clip window</div></div>
+                                    <div class="setting-control">
+                                        <select id="kmClipPreset" class="select-control" onchange="KM.onClipPresetChange()">
+                                            <option value="15:0" data-i18n="keymap.clip_previous_15">Previous 15 seconds</option>
+                                            <option value="30:0" data-i18n="keymap.clip_previous_30" selected>Previous 30 seconds</option>
+                                            <option value="60:0" data-i18n="keymap.clip_previous_60">Previous 60 seconds</option>
+                                            <option value="15:15" data-i18n="keymap.clip_before_after_15">15 seconds before + 15 after</option>
+                                            <option value="30:30" data-i18n="keymap.clip_before_after_30">30 seconds before + 30 after</option>
+                                            <option value="custom" data-i18n="keymap.clip_custom">Custom</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div id="kmClipCustomWrap" style="display:none;">
+                                    <div class="setting-row">
+                                        <div class="setting-info"><div class="setting-name" data-i18n="keymap.clip_before">Seconds before</div></div>
+                                        <div class="setting-control">
+                                            <div class="slider-control">
+                                                <span class="slider-value" id="kmClipBeforeValue">30s</span>
+                                                <input type="range" class="slider" id="kmClipBefore" min="0" max="60" step="1" value="30" oninput="KM.onClipWindowChange()">
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="setting-row" style="border-bottom:none;">
+                                        <div class="setting-info"><div class="setting-name" data-i18n="keymap.clip_after">Seconds after</div></div>
+                                        <div class="setting-control">
+                                            <div class="slider-control">
+                                                <span class="slider-value" id="kmClipAfterValue">0s</span>
+                                                <input type="range" class="slider" id="kmClipAfter" min="0" max="60" step="1" value="0" oninput="KM.onClipWindowChange()">
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="setting-hint" style="margin-top:8px;" data-i18n="keymap.clip_window_hint">The complete clip can be up to 60 seconds.</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Open app: pick an installed app to launch. The list is
+                             fetched live from /api/apps/list (daemon PackageManager). -->
+                        <div id="kmOpenAppWrap" style="display:none;">
+                            <div class="setting-row" style="border-bottom:none;">
+                                <div class="setting-info"><div class="setting-name" data-i18n="keymap.app">App</div></div>
+                                <div class="setting-control">
+                                    <select id="kmOpenApp" class="select-control"></select>
+                                </div>
+                            </div>
+                            <div class="setting-row" style="border-bottom:none;">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="keymap.split_screen">Split screen</div>
+                                    <div class="setting-desc" data-i18n="keymap.split_screen_desc">Open the app docked to one half of the screen instead of full-screen.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="kmOpenAppSplit">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Advanced: shell -->
+                        <div id="kmShellWrap" style="display:none;">
+                            <div class="md-field" style="margin-top:8px;">
+                                <div class="md-field-box">
+                                    <input type="text" class="md-input" id="kmShellCmd" placeholder=" " autocomplete="off">
+                                    <label class="md-label" for="kmShellCmd" data-i18n="keymap.shell_cmd">Shell command</label>
+                                </div>
+                            </div>
+                            <div class="km-adv-warn">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <span data-i18n="keymap.shell_warn">Runs as the daemon on every press. A bad command can disrupt the head unit. Requires “Advanced actions” enabled.</span>
+                            </div>
+                        </div>
+
+
+                        <!-- Sequence builder: accumulate multiple actions so one
+                             key fires them in order. Each "Add step" appends the
+                             current selection above; "Add binding" saves the whole
+                             chain (or the single action if no steps were added). -->
+                        <div id="kmSeqSteps" class="km-steps" style="display:none;"></div>
+
+                        <div class="byd-action-row" style="margin-top:16px;">
+                            <button class="btn btn-secondary" id="kmAddStepBtn" onclick="KM.addStep()" style="flex:1;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                                <span data-i18n="keymap.add_step">Add step</span>
+                            </button>
+                            <button class="btn btn-primary" id="kmAddBtn" onclick="KM.addBinding()" style="flex:1;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><polyline points="20 6 9 17 4 12"/></svg>
+                                <span id="kmAddBtnLabel" data-i18n="keymap.add_binding">Add binding</span>
+                            </button>
+                        </div>
+                        <div class="setting-hint" style="margin-top:8px;" data-i18n="keymap.sequence_hint">Add one action, or chain several with “Add step” to fire them all from one button.</div>
+                        <!-- Quick-control buttons reuse the action builder above: compose the
+                             action exactly as for a key, then save it as a dashboard button
+                             instead of binding it to a keycode. The daemon fires both through
+                             one executor, so a button can never do more than a key can. -->
+                        <div class="setting-row" style="margin-top:20px;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.qc_title">Or add it as a dashboard button</div>
+                                <div class="setting-desc" data-i18n="keymap.qc_desc">Saves the action above as a button under Quick controls on the dashboard, with no physical key needed.</div>
+                            </div>
+                        </div>
+                        <div class="md-field">
+                            <div class="md-field-box">
+                                <input type="text" class="md-input" id="kmQcLabel" placeholder=" " autocomplete="off" maxlength="40">
+                                <label class="md-label" for="kmQcLabel" data-i18n="keymap.qc_label">Button label</label>
+                            </div>
+                        </div>
+                        <div class="byd-action-row" style="margin-top:12px;">
+                            <button class="btn btn-secondary" id="kmQcSaveBtn" onclick="KM.saveQuickControl()" style="flex:1;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+                                <span data-i18n="keymap.qc_save">Add dashboard button</span>
+                            </button>
+                        </div>
+                        <div id="kmQcList" class="km-steps" style="margin-top:12px;"></div>
+                        <div id="kmQcEmpty" class="setting-hint" style="margin-top:8px;display:none;" data-i18n="keymap.qc_empty">No dashboard buttons yet.</div>
+                    </div>
+                </div>
+
+                <div class="card" data-tab="add">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2-7 4 14 2-7h7"/><path d="M4 4h16v16H4z" opacity="0.25"/></svg>
+                            <span id="kmClimatePresetTitle" data-i18n="keymap.climate_preset_title">Climate preconditioning preset</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="keymap.climate_preset_desc">Create a one-tap dashboard button to start the climate, choose its airflow and optionally heat either front seat. The climate switches off after the selected duration.</div>
+                        <div class="md-field">
+                            <div class="md-field-box">
+                                <input type="text" class="md-input" id="kmClimatePresetName" placeholder=" " autocomplete="off" maxlength="40">
+                                <label class="md-label" for="kmClimatePresetName" data-i18n="keymap.climate_preset_name">Preset name</label>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="kmClimatePresetTempLabel" data-i18n="keymap.climate_preset_temp">Target temperature (°C)</div>
+                                <div class="setting-desc" data-i18n="keymap.climate_preset_temp_hint">17–31 °C is supported by both local and remote preconditioning.</div>
+                            </div>
+                            <div class="setting-control">
+                                <input type="number" class="select-control" id="kmClimatePresetTemp" aria-labelledby="kmClimatePresetTempLabel" min="17" max="31" step="1" value="22" inputmode="numeric">
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_duration">Run time</div></div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetDuration">
+                                    <option value="10" data-i18n="keymap.climate_preset_minutes_10">10 minutes</option>
+                                    <option value="15" data-i18n="keymap.climate_preset_minutes_15">15 minutes</option>
+                                    <option value="20" selected data-i18n="keymap.climate_preset_minutes_20">20 minutes</option>
+                                    <option value="25" data-i18n="keymap.climate_preset_minutes_25">25 minutes</option>
+                                    <option value="30" data-i18n="keymap.climate_preset_minutes_30">30 minutes</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.climate_preset_airflow">Airflow direction</div>
+                                <div class="setting-desc" data-i18n="keymap.climate_preset_airflow_hint">Modes 6 and 7 are available only on vehicles that support seven airflow modes.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetAirflow">
+                                    <option value="keep" data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="1" data-i18n="keymap.airflow_face">Face</option>
+                                    <option value="2" selected data-i18n="keymap.airflow_face_feet">Face + feet</option>
+                                    <option value="3" data-i18n="keymap.airflow_feet">Feet</option>
+                                    <option value="4" data-i18n="keymap.airflow_feet_windscreen">Feet + windscreen</option>
+                                    <option value="5" data-i18n="keymap.airflow_windscreen">Windscreen</option>
+                                    <option value="6" data-i18n="keymap.airflow_face_feet_windscreen">Face + feet + windscreen</option>
+                                    <option value="7" data-i18n="keymap.airflow_face_windscreen">Face + windscreen</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="keymap.climate_preset_fan_speed">AC fan speed</div>
+                                <div class="setting-desc" data-i18n="keymap.climate_preset_fan_speed_hint">Fan speed uses local vehicle control and may not apply when only remote cloud preconditioning is available.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetFanSpeed">
+                                    <option value="keep" selected data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="1" data-i18n="keymap.climate_preset_fan_level_1">Level 1</option>
+                                    <option value="2" data-i18n="keymap.climate_preset_fan_level_2">Level 2</option>
+                                    <option value="3" data-i18n="keymap.climate_preset_fan_level_3">Level 3</option>
+                                    <option value="4" data-i18n="keymap.climate_preset_fan_level_4">Level 4</option>
+                                    <option value="5" data-i18n="keymap.climate_preset_fan_level_5">Level 5</option>
+                                    <option value="6" data-i18n="keymap.climate_preset_fan_level_6">Level 6</option>
+                                    <option value="7" data-i18n="keymap.climate_preset_fan_level_7">Level 7</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_driver_heat">Driver seat heating</div></div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetDriverHeat">
+                                    <option value="keep" selected data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="off" data-i18n="keymap.off">Off</option>
+                                    <option value="low" data-i18n="keymap.climate_preset_level_1">Level 1</option>
+                                    <option value="high" data-i18n="keymap.climate_preset_level_2">Level 2</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" style="border-bottom:none;">
+                            <div class="setting-info"><div class="setting-name" data-i18n="keymap.climate_preset_passenger_heat">Passenger seat heating</div></div>
+                            <div class="setting-control">
+                                <select class="select-control" id="kmClimatePresetPassengerHeat">
+                                    <option value="keep" selected data-i18n="keymap.climate_preset_keep">Keep current</option>
+                                    <option value="off" data-i18n="keymap.off">Off</option>
+                                    <option value="low" data-i18n="keymap.climate_preset_level_1">Level 1</option>
+                                    <option value="high" data-i18n="keymap.climate_preset_level_2">Level 2</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="byd-action-row" style="margin-top:12px;">
+                            <button class="btn btn-primary" id="kmClimatePresetSaveBtn" onclick="KM.saveClimatePreset()" style="flex:1;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px;"><polyline points="20 6 9 17 4 12"/></svg>
+                                <span id="kmClimatePresetSaveLabel" data-i18n="keymap.climate_preset_save">Add climate preset to dashboard</span>
+                            </button>
+                            <button class="btn btn-secondary" type="button" id="kmClimatePresetCancelBtn" onclick="KM.cancelClimatePresetEdit()" style="display:none;">
+                                <span data-i18n="common.cancel">Cancel</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+    <div id="toastContainer" class="toast-container"></div>
+
+    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/pwa-init.js?v=index1"></script>
+    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <script src="../shared/key-mapping.js?v=50"></script>
+    <script src="../shared/cluster-projection.js?v=3"></script>
+    <script>
+        function toggleSidebar() {
+            document.getElementById('sidebar').classList.toggle('open');
+            document.getElementById('sidebarOverlay').classList.toggle('show');
+        }
+        document.addEventListener('DOMContentLoaded', function () {
+            BYD.i18n.init().then(function () {
+                BYD.core.init();
+                KM.init();
+                if (window.ClusterProjection) ClusterProjection.renderInto('kmClusterSizeMount', 'kmClusterSize');
+            });
+        });
+    </script>
+</body>
+</html>

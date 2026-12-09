@@ -1,0 +1,1841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title data-i18n="app.charging_title">Charging - OverDrive</title>
+    <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
+    <link rel="manifest" href="/manifest.json">
+    <link rel="apple-touch-icon" href="../shared/app-icon-dark.webp">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#007A62">
+    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/app-shell.js?v=27"></script>
+    <!--
+      Bottom-tab manifest for Charging. Tabs apply to the LIST VIEW only;
+      the DETAIL VIEW (#chargingDetail) is a sequential drill-in and ignores
+      data-tab so its full content stays scrollable.
+        Sessions — date filters + session-card list + empty state + load-more
+        Stats    — live SoC / energy / cost hero + SoC-over-time + trends
+        Settings — rate / currency / sampling + clear-history (Data)
+    -->
+    <script>
+        window.OT_TABS = [
+            { id: 'sessions', label: 'Sessions', i18n: 'charge.tab_sessions', svg: '<path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/>' },
+            { id: 'stats',    label: 'Stats',    i18n: 'charge.tab_stats',    svg: '<polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/>' },
+            { id: 'settings', label: 'Settings', i18n: 'charge.tab_settings', svg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' }
+        ];
+    </script>
+    <script src="../shared/app-tabs.js?v=4"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <style>
+        /* Chrome 58 (head-unit WebView) has no flex gap: spacing uses sibling
+           margins, grids use grid-gap + gap. Colour, shape and type come from
+           design-tokens.css only. */
+
+        /* ===== PERIOD SELECTORS (mock .seg) =====
+           .filter-tabs is the segmented well and .filter-tab a pill in it. The
+           selected option carries a check (as the shared .btn-toggle does), so
+           the state is not colour-only. */
+        .filter-tabs {
+            display: -webkit-inline-flex; display: inline-flex;
+            max-width: 100%;
+            padding: 3px;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            border-radius: var(--radius-full);
+            background: var(--well);
+            vertical-align: middle;
+        }
+        .filter-tabs::-webkit-scrollbar { display: none; }
+        .filter-tabs > * + * { margin-left: 2px; }
+        [dir="rtl"] .filter-tabs > * + * { margin-left: 0; margin-right: 2px; }
+        .filter-tab {
+            display: -webkit-inline-flex; display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 auto;
+            min-height: 38px;
+            padding: 0 14px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: transparent;
+            color: var(--on-surface-variant);
+            font-family: inherit;
+            font-size: var(--fs-label);
+            font-weight: 600;
+            line-height: 1.2;
+            white-space: nowrap;
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        .filter-tab.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+        /* The base 2px outline sits outside the pill, so the rounded, scrolling well clipped it.
+           Draw the same ring inside instead; engines with :focus-visible still drop it after a tap. */
+        .filter-tab:focus { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
+        @supports selector(:focus-visible) {
+            .filter-tab:focus:not(:focus-visible) { box-shadow: none; }
+        }
+        .filter-tab[data-days].active::before,
+        .filter-tab[data-hours].active::before {
+            content: "";
+            display: inline-block;
+            flex: 0 0 auto;
+            width: 10px;
+            height: 5px;
+            margin: 0 8px 3px 0;
+            border-bottom: 2px solid currentColor;
+            border-left: 2px solid currentColor;
+            -webkit-transform: rotate(-45deg);
+            transform: rotate(-45deg);
+        }
+        [dir="rtl"] .filter-tab[data-days].active::before,
+        [dir="rtl"] .filter-tab[data-hours].active::before { margin: 0 0 3px 8px; }
+        @media (hover: hover) {
+            .filter-tab:hover { color: var(--on-surface); }
+            .filter-tab.active:hover { color: var(--on-secondary-container); }
+        }
+        /* Sessions period (mock toolbar): the day options sit in their own seg
+           (.charge-period-seg) and Custom is a separate date chip. The row wraps
+           (negative-margin toolbar, no flex gap) instead of clipping Custom. */
+        .filter-tabs.charge-segmented-control {
+            display: -webkit-flex; display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            max-width: none;
+            margin: 0 -8px 8px 0;
+            padding: 0;
+            overflow: visible;
+            border-radius: 0;
+            background: transparent;
+        }
+        .filter-tabs.charge-segmented-control > * { margin: 0 8px 8px 0; }
+        [dir="rtl"] .filter-tabs.charge-segmented-control { margin: 0 0 8px -8px; }
+        [dir="rtl"] .filter-tabs.charge-segmented-control > * { margin: 0 0 8px 8px; }
+        .charge-period-seg {
+            display: -webkit-inline-flex; display: inline-flex;
+            max-width: 100%;
+            padding: 3px;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            border-radius: var(--radius-full);
+            background: var(--well);
+        }
+        .charge-period-seg::-webkit-scrollbar { display: none; }
+        .charge-period-seg > * + * { margin-left: 2px; }
+        [dir="rtl"] .charge-period-seg > * + * { margin-left: 0; margin-right: 2px; }
+        .ch-summary-actions { margin: 0 0 12px; }
+        .ch-copy-summary-btn { min-height: 44px; background: var(--well); color: var(--on-surface); }
+        #chargeCustomTab { min-height: 44px; padding: 0 16px 0 12px; background: var(--well); color: var(--on-surface); }
+        #chargeCustomTab svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--primary); }
+        #chargeCustomTab svg + span { margin-left: 8px; }
+        [dir="rtl"] #chargeCustomTab { padding: 0 12px 0 16px; }
+        [dir="rtl"] #chargeCustomTab svg + span { margin-left: 0; margin-right: 8px; }
+        #chargeCustomTab.active { background: var(--secondary-container); color: var(--on-secondary-container); }
+        #chargeCustomTab.active svg { color: inherit; }
+        @media (hover: hover) {
+            #chargeCustomTab:hover { background: var(--well-2); }
+            #chargeCustomTab.active:hover { background: var(--secondary-container); }
+        }
+        /* Sessions period bar (7d / 30d / all / custom): pinned under the page header and
+           sticky section tabs, compact and opaque. The custom range row sits outside it. */
+        body.charging-page {
+            --ch-sticky-top: calc(var(--page-header-h, 64px) + var(--tabs-h, 48px) + 8px);
+            --ch-sticky-top-tabs: calc(var(--tabs-h, 48px) + 8px);
+        }
+        #sessionFilters {
+            position: -webkit-sticky;
+            position: sticky;
+            top: var(--ch-sticky-top);
+            z-index: 5;
+            margin-bottom: 4px;
+            padding: 4px 0 8px;
+            background: var(--page);
+        }
+        :root[data-app-shell="1"] #sessionFilters {
+            top: var(--ch-sticky-top-tabs);
+        }
+        #sessionFilters > .filter-tabs.charge-segmented-control.charge-period-control {
+            margin-bottom: 0;
+        }
+        #sessionFilters > .filter-tabs.charge-segmented-control.charge-period-control > * {
+            margin-bottom: 0;
+        }
+        #sessionFilters > .charge-location-filter-row,
+        #sessionFilters > #chargeLocationFilterRow {
+            margin-bottom: 0;
+        }
+        #sessionFilters > .charge-location-filter-row > *,
+        #sessionFilters > #chargeLocationFilterRow > * {
+            margin-bottom: 0;
+        }
+        #sessionFilters > .charge-location-hint {
+            margin-bottom: 4px;
+        }
+        /* Custom From → To range. Collapsed by default; .open reveals it with a
+           height + fade transition (display:none cannot animate). Phones stack
+           the dates over a full-width Apply; wider screens put them in one row. */
+        .ch-range-row {
+            display: -webkit-flex; display: flex;
+            flex-direction: column;
+            max-height: 0; opacity: 0; overflow: hidden; margin-bottom: 0;
+            transition: max-height var(--duration-long) var(--easing-standard), opacity var(--duration-med) var(--easing-standard), margin-bottom var(--duration-long) var(--easing-standard);
+        }
+        .ch-range-row.open { max-height: 160px; opacity: 1; margin-bottom: 16px; }
+        /* From | → | To on ONE line; the two chips share the width equally. */
+        .ch-range-dates { display: flex; align-items: center; margin-bottom: 10px; }
+        .ch-range-dates .calendar-toggle { flex: 1 1 0; min-width: 0; justify-content: center; }
+        .ch-range-dates .calendar-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .ch-range-arrow { flex: 0 0 auto; margin: 0 8px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        [dir="rtl"] .ch-range-arrow { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        .ch-range-apply { width: 100%; min-height: 44px; padding: 0 24px; }
+        @media (min-width: 600px) {
+            .ch-range-row { flex-direction: row; align-items: center; }
+            .ch-range-dates { flex: 0 1 520px; min-width: 0; margin: 0 12px 0 0; }
+            [dir="rtl"] .ch-range-dates { margin: 0 0 0 12px; }
+            .ch-range-apply { flex: 0 0 auto; width: auto; }
+        }
+        /* Calendar chips + popup (mirrors the events page picker). */
+        .calendar-toggle {
+            display: -webkit-inline-flex; display: inline-flex;
+            align-items: center;
+            min-height: 48px;
+            padding: 0 16px 0 12px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: var(--well);
+            color: var(--on-surface);
+            font-family: inherit;
+            font-size: var(--fs-label);
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        .calendar-toggle svg + span { margin-left: 8px; }   /* gap ignored on Chrome-58 */
+        [dir="rtl"] .calendar-toggle { padding: 0 12px 0 16px; }
+        [dir="rtl"] .calendar-toggle svg + span { margin-left: 0; margin-right: 8px; }
+        .calendar-toggle svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--primary); }
+        .calendar-toggle.has-date { background: var(--secondary-container); color: var(--on-secondary-container); }
+        .calendar-toggle.has-date svg { color: inherit; }
+        @media (hover: hover) {
+            .calendar-toggle:hover { background: var(--well-2); }
+            .calendar-toggle.has-date:hover { background: var(--secondary-container); }
+        }
+        .calendar-popup {
+            /* Explicit edges, NOT inset:0 — inset is Chrome-87+; the head-unit
+               WebView is Chrome-58 and would drop the full-screen overlay. */
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--panel-overlay-bg-deep);
+            z-index: 500; display: none; align-items: flex-end; justify-content: center;
+        }
+        @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+            .calendar-popup { -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+        }
+        .calendar-popup.active { display: flex; }
+        .calendar-panel {
+            background: var(--tile-raised); border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+            padding: 20px; padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+            width: 100%; max-width: 100%; max-height: 85vh; overflow-y: auto;
+            display: flex; flex-direction: column;
+            box-shadow: var(--shadow-lg); animation: chgSlideUp var(--duration-long) var(--easing-emphasized);
+        }
+        .calendar-panel > * + * { margin-top: 16px; }   /* gap ignored on Chrome-58 */
+        @keyframes chgSlideUp { from { transform: translateY(100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        @media (min-width: 480px) {
+            .calendar-popup { align-items: center; padding: 20px; }
+            .calendar-panel { border-radius: var(--radius-xl); max-width: 340px; max-height: none; padding-bottom: 20px; animation: chgPopIn var(--duration-med) var(--easing-standard); }
+        }
+        @keyframes chgPopIn { from { transform: scale(0.95); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+        .calendar-header { display: flex; justify-content: space-between; align-items: center; }
+        .calendar-title { color: var(--on-surface); font-size: var(--fs-title); font-weight: 600; }
+        .calendar-nav { display: flex; }
+        .calendar-nav button + button { margin-left: 8px; }   /* gap ignored on Chrome-58 */
+        [dir="rtl"] .calendar-nav button + button { margin-left: 0; margin-right: 8px; }
+        .calendar-nav button {
+            width: 48px; height: 48px; border-radius: var(--radius-full);
+            background: var(--well); color: var(--on-surface-variant);
+            display: flex; align-items: center; justify-content: center;
+            transition: background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .calendar-nav button svg { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        .calendar-grid { display: grid; grid-template-columns: repeat(7, 1fr); grid-gap: 4px; gap: 4px; }
+        .calendar-weekday { text-align: center; font-size: var(--fs-caption); font-weight: 600; color: var(--on-surface-variant); padding: 8px 0; text-transform: uppercase; }
+        .calendar-day {
+            /* Explicit height: the grid track (repeat(7,1fr)) sets the width and
+               the head-unit WebView (Chrome 58) has no aspect-ratio. */
+            height: 48px; display: flex; align-items: center; justify-content: center;
+            border-radius: var(--radius-sm); font-size: var(--fs-label); font-weight: 500;
+            color: var(--on-surface); cursor: pointer; position: relative;
+            transition: background-color var(--duration-fast) var(--easing-standard), -webkit-transform var(--duration-fast) var(--easing-standard);
+            transition: background-color var(--duration-fast) var(--easing-standard), transform var(--duration-fast) var(--easing-standard);
+            min-height: 48px;
+            font-variant-numeric: tabular-nums;
+            -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+        }
+        @media (hover: hover) {
+            .calendar-nav button:hover { background: var(--well-2); color: var(--on-surface); }
+            .calendar-day:hover { background: var(--well); }
+        }
+        .calendar-day:active { background: var(--well-2); transform: scale(0.95); }
+        .calendar-day.other-month { color: var(--on-surface-variant); opacity: 0.5; }
+        .calendar-day.today { background: var(--well); color: var(--on-surface); font-weight: 700; }
+        .calendar-day.selected { background: var(--primary); color: var(--on-primary); font-weight: 700; }
+        /* In-range days between From and To get a subtle fill. */
+        .calendar-day.in-range { background: var(--primary-soft); color: var(--on-surface); }
+        .calendar-day.disabled { color: var(--on-surface-variant); opacity: 0.3; cursor: not-allowed; pointer-events: none; }
+        .calendar-close {
+            margin-top: 8px; padding: 10px; background: var(--well);
+            min-height: 48px;
+            border-radius: var(--radius-full); color: var(--on-surface);
+            font-size: var(--fs-label); font-weight: 600; text-align: center; cursor: pointer;
+        }
+
+        /* ===== TILES ===== */
+        .ch-card {
+            margin-bottom: 16px;
+            padding: 20px;
+            border-radius: var(--radius-tile);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+        }
+        .ch-card h3 { margin: 0 0 14px; color: var(--on-surface); font-size: var(--fs-title); font-weight: 600; line-height: 1.25; }
+        .ch-card canvas { width: 100%; display: block; }
+        /* Card head with title + an inline period selector on the right.
+           flex gap is ignored on the Chrome-58 head-unit WebView (Chrome-84+),
+           so use a sibling margin for the inter-item horizontal spacing; the
+           vertical spacing when the row wraps is covered by the children's own
+           bottom margins (h3 / .ch-period-tabs both have margin-bottom:14px). */
+        .ch-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+        .ch-card-head > * + * { margin-left: 12px; }
+        [dir="rtl"] .ch-card-head > * + * { margin-left: 0; margin-right: 12px; }
+        .ch-card-head h3 { margin: 0 0 14px; }
+        .ch-card-sub { margin: -6px 0 12px; color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        /* Compact period seg in a card head. */
+        .ch-period-tabs { margin-bottom: 14px; }
+        .ch-period-tabs .filter-tab { padding: 0 12px; }
+        /* Series legend (mock .legend-inline): swatches match the bar colours
+           CHARGING.renderEfficiency() draws. */
+        .ch-legend { display: -webkit-flex; display: flex; flex-wrap: wrap; margin: 0 -14px 8px 0; color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        .ch-legend > span { display: -webkit-inline-flex; display: inline-flex; align-items: center; margin: 0 14px 4px 0; }
+        .ch-legend i { display: inline-block; flex: 0 0 auto; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; }
+        [dir="rtl"] .ch-legend { margin: 0 0 8px -14px; }
+        [dir="rtl"] .ch-legend > span { margin: 0 0 4px 14px; }
+        [dir="rtl"] .ch-legend i { margin-right: 0; margin-left: 6px; }
+        .ch-legend-ac { background: var(--primary); }
+        .ch-legend-dc { background: var(--tertiary); }
+
+        /* ===== LIVE CHARGE TILE (mock "Charging now") =====
+           .r-hero (revamp.css) lays out icon, text and readings; this adds the
+           kicker and the SoC bar. CHARGING._renderLiveTile() fills it and keeps
+           it hidden unless a charge is in progress. */
+        .ch-live { margin-bottom: 16px; }
+        .ch-live > .r-hero-icon { background: var(--primary-soft); color: var(--primary); }
+        .ch-live.is-dc > .r-hero-icon { background: var(--tertiary-soft); color: var(--tertiary); }
+        .ch-live-kicker { margin: 0 0 2px; color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 500; line-height: 1.35; overflow-wrap: break-word; }
+        .ch-live .r-hero-title { font-variant-numeric: tabular-nums; }
+        .ch-live-bar { max-width: 420px; height: 8px; margin-top: 12px; overflow: hidden; border-radius: 4px; background: var(--well-2); }
+        .ch-live-bar > span { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--primary); transition: width var(--duration-long) var(--easing-standard); }
+        .ch-live.is-dc .ch-live-bar > span { background: var(--tertiary); }
+        .ch-live .r-hero-stat-value { font-variant-numeric: tabular-nums; }
+        @media (max-width: 480px) {
+            /* No master control here, so the readings take the second row. */
+            .ch-live > .r-hero-stats { grid-row: 2; }
+        }
+
+        /* ===== LOCATION TARIFF ROWS =====
+           Rows are built by CHARGING._tariffRow(); these are the only rules for
+           the classes it emits. WebView 58 has no flex `gap`, so use margins.
+           Mock .tariff: hairline-separated rows; the tariff that would price a
+           charge here also gets a tonal fill next to its "auto here" pill. */
+        .tariff-row {
+            position: relative;
+            display: -webkit-flex; display: flex;
+            -webkit-align-items: center; align-items: center;
+            -webkit-justify-content: space-between; justify-content: space-between;
+            min-height: 64px;
+            margin: 0 -12px;
+            padding: 10px 4px 10px 12px;
+            border-radius: var(--radius-md);
+        }
+        [dir="rtl"] .tariff-row { padding: 10px 12px 10px 4px; }
+        .tariff-row + .tariff-row::before {
+            content: "";
+            position: absolute;
+            top: 0; left: 12px; right: 12px;
+            height: 1px;
+            background: var(--hairline);
+        }
+        .tariff-row.matched::before, .tariff-row.matched + .tariff-row::before { display: none; }
+        .tariff-row.matched { background: var(--primary-soft); }
+        .tariff-row.disabled { opacity: 0.55; }
+        .tariff-info { min-width: 0; -webkit-flex: 1 1 auto; flex: 1 1 auto; }
+        .tariff-name-row {
+            display: -webkit-flex; display: flex;
+            -webkit-align-items: center; align-items: center;
+            -webkit-flex-wrap: wrap; flex-wrap: wrap;
+        }
+        .tariff-name {
+            min-width: 0; margin-right: 8px;
+            color: var(--on-surface); font-size: var(--fs-body); font-weight: 700;
+            overflow-wrap: break-word;
+        }
+        [dir="rtl"] .tariff-name { margin-right: 0; margin-left: 8px; }
+        .tariff-meta { margin-top: 4px; color: var(--on-surface); font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
+        .tariff-sub { margin-top: 2px; color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        .tariff-pill {
+            display: inline-block;
+            margin: 2px 6px 2px 0; padding: 0 8px;
+            border-radius: var(--radius-full);
+            background: var(--well-2);
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption); font-weight: 700; line-height: 20px;
+            white-space: nowrap;
+        }
+        [dir="rtl"] .tariff-pill { margin: 2px 0 2px 6px; }
+        .tariff-pill.here { background: var(--primary-soft); color: var(--primary); }
+        .tariff-pill.default { background: var(--secondary-container); color: var(--on-secondary-container); }
+        .tariff-actions {
+            display: -webkit-flex; display: flex;
+            -webkit-align-items: center; align-items: center;
+            -webkit-flex: 0 0 auto; flex: 0 0 auto;
+            margin-left: 4px;
+        }
+        [dir="rtl"] .tariff-actions { margin-left: 0; margin-right: 4px; }
+        .tariff-icon-btn {
+            display: -webkit-inline-flex; display: inline-flex;
+            -webkit-align-items: center; align-items: center;
+            -webkit-justify-content: center; justify-content: center;
+            width: 44px; height: 44px; margin-left: 8px; padding: 0;
+            border: 0; border-radius: var(--radius-full);
+            background: transparent; color: var(--on-surface-variant); cursor: pointer;
+        }
+        [dir="rtl"] .tariff-icon-btn { margin-left: 0; margin-right: 8px; }
+        /* The JS emits bare <svg viewBox> with no width/height — size them here
+           or they collapse to 0 (or balloon) in WebView 58. */
+        .tariff-icon-btn svg { width: 18px; height: 18px; }
+        .tariff-icon-btn.on { background: var(--primary-soft); color: var(--primary); }
+        .tariff-icon-btn.danger { color: var(--danger); }
+        @media (hover: hover) {
+            .tariff-icon-btn:hover { background: var(--well-2); }
+            .tariff-icon-btn.on:hover { background: var(--primary-soft); }
+            .tariff-icon-btn.danger:hover { background: var(--danger-soft); }
+        }
+        .tariff-row .mono { font-family: var(--family-mono); }
+
+        /* ===== PERIOD SUMMARY TILES (mock .kpis) =====
+           Mock density: a small label row (glyph + label), the big value, then
+           the description as a caption. 5 across from 1280px, 3 + 2 below that
+           (6-track grid so the second row fills), 2 + 2 + 1 on phones. */
+        .ch-stat-grid {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            grid-gap: 10px;
+            gap: 10px;
+        }
+        .ch-stat {
+            min-width: 0;
+            padding: 14px 16px;
+            border-radius: var(--radius-md);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+        }
+        .ch-stat-head { display: block; }
+        .ch-stat-icon {
+            float: left;
+            display: -webkit-flex; display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 16px;
+            height: 16px;
+            margin-right: 6px;
+            color: var(--on-surface-variant);
+        }
+        [dir="rtl"] .ch-stat-icon { float: right; margin-right: 0; margin-left: 6px; }
+        .ch-stat-icon svg { width: 16px; height: 16px; }
+        .ch-stat-copy { min-width: 0; }
+        /* The label flows beside the floated glyph; long translations wrap. */
+        .ch-stat-copy > span {
+            display: block;
+            min-height: 16px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-caption);
+            font-weight: 500;
+            line-height: 16px;
+            overflow-wrap: break-word;
+        }
+        .ch-stat-copy > strong {
+            display: block;
+            clear: both;
+            padding-top: 6px;
+            color: var(--on-surface);
+            font-size: var(--fs-headline);
+            font-weight: 700;
+            line-height: 1.1;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .ch-stat > small { display: block; margin-top: 4px; color: var(--on-surface-variant); font-size: var(--fs-caption); line-height: 1.35; overflow-wrap: break-word; }
+        @media (max-width: 1279px) {
+            .ch-stat-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+            .ch-stat-grid > .ch-stat { grid-column: span 2; }
+            .ch-stat-grid > .ch-stat--type, .ch-stat-grid > .ch-stat--range { grid-column: span 3; }
+        }
+        @media (max-width: 599px) {
+            .ch-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 10px; gap: 10px; }
+            .ch-stat-grid > .ch-stat, .ch-stat-grid > .ch-stat--type, .ch-stat-grid > .ch-stat--range { grid-column: auto; }
+            /* Five tiles in two columns: the lone last one spans the row.
+               :nth-child(odd) keeps the rule inert if the count turns even. */
+            .ch-stat-grid > .ch-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+            .ch-stat { padding: 12px 14px; }
+            .ch-stat-copy > strong { font-size: 20px; }
+        }
+        @media (max-width: 480px) {
+            .ch-stat { padding: 12px; }
+        }
+
+        /* "Estimated values" disclosure: a tile on the page, a well inside the
+           detail metrics tile. */
+        .ch-estimate-disclosure {
+            margin-top: 10px;
+            overflow: hidden;
+            border-radius: var(--radius-md);
+            background: var(--tile);
+            box-shadow: var(--tile-shadow);
+        }
+        .ch-estimate-disclosure[data-tab] { margin: 0 0 16px; }
+        .ch-estimate-disclosure summary {
+            display: flex; align-items: center;
+            min-height: 48px; padding: 0 16px;
+            color: var(--on-surface);
+            font-size: var(--fs-label); font-weight: 600;
+            cursor: pointer; list-style: none;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        .ch-estimate-disclosure summary::-webkit-details-marker { display: none; }
+        .ch-estimate-disclosure summary::after {
+            content: "+";
+            margin-left: auto;
+            padding-left: 12px;
+            color: var(--on-surface-variant);
+            font-size: 18px;
+        }
+        [dir="rtl"] .ch-estimate-disclosure summary::after { margin-left: 0; margin-right: auto; padding-left: 0; padding-right: 12px; }
+        .ch-estimate-disclosure[open] summary::after { content: "−"; }
+        .ch-estimate-disclosure p {
+            margin: 0;
+            padding: 0 16px 14px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+            line-height: 1.5;
+        }
+
+        .load-more-btn {
+            display: block;
+            min-width: 200px;
+            min-height: 48px;
+            margin: 16px auto 0;
+            padding: 0 24px;
+            border: 0;
+            border-radius: var(--radius-full);
+            background: var(--secondary-container);
+            color: var(--on-secondary-container);
+            font-family: inherit;
+            font-size: var(--fs-label);
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .empty-state { padding: 48px 16px; color: var(--on-surface-variant); text-align: center; }
+        .empty-state svg { width: 48px; height: 48px; margin-bottom: 12px; color: var(--outline); }
+        .empty-state > div:first-of-type { color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; }
+
+        .ch-skeleton-card { height: 112px; border-radius: var(--radius-tile); background: var(--tile); opacity: .5; animation: chPulse 1.3s ease-in-out infinite; }
+        @keyframes chPulse { 0%,100% { opacity: .35; } 50% { opacity: .6; } }
+
+        /* ===== DETAIL DRILL-IN ===== */
+        #chargingDetail.hidden { display: none; }
+        #sessionListView.hidden { display: none; }
+        .charging-detail-open .page-header { display: none; }
+        .charging-detail-open .page-body { padding-top: 18px; }
+
+        /* ===== SETTINGS (shared settings kit) =====
+           Each section is a .card with a .card-header icon chip and the shared
+           .setting-row rows (styles.css, revamp.css); app-shell.js folds long
+           descriptions. Only the value controls live here. Flex `gap` is
+           ignored on the Chrome-58 head-unit WebView, so children are spaced
+           with sibling margins. */
+        .ch-settings-card .card-title { margin: 0; }
+        .ch-settings-card--data .card-title > svg:first-child { background-color: var(--warning-soft); color: var(--warning); }
+        @media (min-width: 1280px) {
+            html:not([data-android-embed="1"]) .ch-settings-card { max-width: none; }
+        }
+        .ch-group-desc { margin: 0 0 4px; color: var(--on-surface-variant); font-size: var(--fs-label); line-height: 1.45; overflow-wrap: break-word; }
+        /* Rate controls (mock .field): the currency select, then one filled
+           field holding the number and its unit. One line beside the label on
+           desktop; side by side across the row on phones. */
+        .ch-rate-control { display: flex; align-items: center; }
+        .ch-rate-control > * + * { margin-left: 8px; }
+        [dir="rtl"] .ch-rate-control > * + * { margin-left: 0; margin-right: 8px; }
+        .ch-rate-control > .ch-currency { flex: 0 1 auto; width: auto; min-width: 0; max-width: 170px; }
+        .ch-field {
+            display: -webkit-flex; display: flex;
+            align-items: center;
+            flex: 0 0 auto;
+            width: 168px;
+            min-height: 48px;
+            margin: 0;
+            padding: 0 14px;
+            border-radius: var(--radius-sm);
+            background: var(--well);
+            box-shadow: inset 0 0 0 1px var(--outline-variant);
+            cursor: text;
+        }
+        .ch-field:focus-within { box-shadow: inset 0 0 0 2px var(--primary); }
+        .ch-field:focus-within input:focus { outline: none; }
+        .ch-field input {
+            flex: 1 1 auto;
+            width: 100%;
+            min-width: 0;
+            height: 46px;
+            margin: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: var(--on-surface);
+            font-family: inherit;
+            font-size: var(--fs-body);
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            -moz-appearance: textfield;
+        }
+        .ch-field input::-webkit-inner-spin-button,
+        .ch-field input::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
+        .ch-unit { flex: 0 0 auto; margin-left: 8px; color: var(--on-surface-variant); font-size: var(--fs-label); white-space: nowrap; }
+        [dir="rtl"] .ch-unit { margin-left: 0; margin-right: 8px; }
+        .ch-text-field {
+            width: 220px;
+            max-width: 100%;
+            min-height: 48px;
+            padding: 0 14px;
+            border: 0;
+            border-radius: var(--radius-sm);
+            background: var(--well);
+            box-shadow: inset 0 0 0 1px var(--outline-variant);
+            color: var(--on-surface);
+            font-family: inherit;
+            font-size: var(--fs-body);
+        }
+        .ch-text-field:focus { outline: none; box-shadow: inset 0 0 0 2px var(--primary); }
+        .ch-value-text { color: var(--on-surface-variant); font-size: var(--fs-label); font-variant-numeric: tabular-nums; overflow-wrap: break-word; }
+        @media (pointer: coarse) {
+            .ch-field input, .ch-text-field { font-size: 16px; }
+        }
+        @media (max-width: 768px) {
+            .ch-rate-control { width: 100%; }
+            .ch-rate-control > .ch-currency { max-width: 50%; }
+            .ch-field { flex: 1 1 auto; width: auto; }
+            .ch-text-field { width: 100%; }
+        }
+        .settings-button-row { display: flex; }
+        .settings-button-row > * + * { margin-left: 8px; }
+        [dir="rtl"] .settings-button-row > * + * { margin-left: 0; margin-right: 8px; }
+        /* Apply closes its section at the end; phones give it the full width. */
+        .ch-apply-row { justify-content: flex-end; margin-top: 16px; }
+        .ch-tariff-add-row { margin-top: 12px; }
+        .ch-apply-row > .btn, .ch-tariff-add-row > .btn { min-width: 168px; }
+        @media (max-width: 768px) {
+            .ch-apply-row > .btn, .ch-tariff-add-row > .btn { flex: 1 1 auto; min-width: 0; }
+        }
+        #tariffEditor { margin-top: 12px; border-top: 1px solid var(--hairline); }
+        .ch-note { margin-top: 12px; color: var(--on-surface-variant); font-size: var(--fs-caption); line-height: 1.45; }
+        .ch-danger-btn { padding: 0 18px; font-size: var(--fs-label); }
+
+        /* ===== PAGE HEADER: title + subtitle (the shared header sizes itself) ===== */
+        .charging-page-heading { min-width: 0; }
+        .charging-page-heading p { margin: 4px 0 0; color: var(--on-surface-variant); font-size: var(--fs-label); overflow-wrap: break-word; }
+
+        /* ===== STATS TAB ===== */
+        .charging-stats-intro {
+            display: flex; align-items: center; justify-content: space-between;
+            margin-bottom: 16px;
+        }
+        .charging-stats-kicker { min-width: 0; margin-right: 16px; color: var(--on-surface-variant); font-size: var(--fs-body); }
+        [dir="rtl"] .charging-stats-kicker { margin-right: 0; margin-left: 16px; }
+        .stats-range-tabs { flex: 0 0 auto; margin: 0; }
+        /* Live summary cards (SoC ring, power, cost, time to full). */
+        .hero-row {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            grid-gap: 16px; gap: 16px; margin-bottom: 16px;
+        }
+        .ch-hero-card {
+            display: flex; flex-direction: row; align-items: center;
+            min-width: 0; min-height: 132px; padding: 20px;
+            overflow: hidden; text-align: left;
+            border-radius: var(--radius-tile);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+        }
+        [dir="rtl"] .ch-hero-card { text-align: right; }
+        .ch-hero-card > * + * { margin-left: 16px; }
+        [dir="rtl"] .ch-hero-card > * + * { margin-left: 0; margin-right: 16px; }
+        .ch-metric-icon {
+            display: flex; align-items: center; justify-content: center;
+            width: 48px; height: 48px; flex: 0 0 48px;
+            border-radius: var(--radius-md);
+            background: var(--primary-soft); color: var(--primary);
+        }
+        .ch-metric-icon svg { width: 24px; height: 24px; }
+        .ch-metric-icon--cost { background: var(--tertiary-soft); color: var(--tertiary); }
+        .ch-metric-copy { flex: 1; min-width: 0; }
+        .ch-hero-card .card-title { display: flex; align-items: center; margin-bottom: 6px; color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 600; }
+        .ch-hero-card--soc {
+            min-height: 184px; padding: 16px 20px;
+            flex-direction: column; justify-content: center; text-align: center;
+        }
+        [dir="rtl"] .ch-hero-card--soc { text-align: center; }
+        .ch-hero-card--soc > * + *, [dir="rtl"] .ch-hero-card--soc > * + * { margin-left: 0; margin-right: 0; }
+        .dashboard-soc-gauge {
+            position: relative; width: 120px; height: 120px; flex: 0 0 120px;
+            border-radius: 50%;
+        }
+        .dashboard-soc-gauge canvas { position: absolute; top: 0; left: 0; width: 120px; height: 120px; }
+        /* Centred with translate(-50%), not inset:0 (Chrome 58). The label wraps
+           inside the ring instead of shrinking below 12px. */
+        .dashboard-soc-gauge-copy {
+            position: absolute; top: 50%; left: 50%; width: 88px;
+            -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%); text-align: center;
+        }
+        .dashboard-soc-gauge-value { display: block; color: var(--on-surface); font-size: 24px; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .dashboard-soc-gauge-label {
+            display: block; margin-top: 4px; color: var(--on-surface-variant);
+            font-size: var(--fs-caption); font-weight: 600; line-height: 1.15; overflow-wrap: break-word;
+        }
+        .dashboard-soc-meta {
+            display: flex; align-items: center; justify-content: center;
+            min-height: 20px; margin-top: 12px; color: var(--on-surface-variant);
+            font-size: var(--fs-label); font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums;
+        }
+        .dashboard-soc-meta-item { display: flex; align-items: center; }
+        .dashboard-soc-meta-item > * + * { margin-left: 6px; }
+        [dir="rtl"] .dashboard-soc-meta-item > * + * { margin-left: 0; margin-right: 6px; }
+        .dashboard-soc-meta svg { width: 17px; height: 17px; flex: 0 0 auto; color: var(--primary); }
+        .dashboard-soc-meta-divider { width: 1px; height: 17px; margin: 0 10px; background: var(--outline-variant); }
+        .ch-hero-big { margin-top: 2px; color: var(--on-surface); font-size: var(--fs-display); font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+        .ch-hero-unit { color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 600; }
+        .ch-hero-sub { margin-top: 4px; color: var(--on-surface-variant); font-size: var(--fs-label); }
+        .stats-soc-card #socChart { min-height: 230px; }
+        /* Card titles read as mock group heads: neutral 40px icon chip + title. */
+        .stats-card-title { display: flex; align-items: center; }
+        .stats-card-title > * + * { margin-left: 12px; }
+        [dir="rtl"] .stats-card-title > * + * { margin-left: 0; margin-right: 12px; }
+        .stats-card-title svg {
+            flex: 0 0 auto; width: 40px; height: 40px; padding: 10px;
+            border-radius: 12px; background: var(--well); color: var(--on-surface-variant);
+        }
+        .stats-lower-grid, .stats-trend-grid {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-gap: 16px; gap: 16px; margin-bottom: 16px;
+        }
+        .stats-lower-grid .ch-card, .stats-trend-grid .ch-card { margin-bottom: 0; }
+        .stats-lifetime-row {
+            display: flex; align-items: center; min-height: 52px;
+            border-top: 1px solid var(--hairline);
+        }
+        .stats-lifetime-row:first-child { border-top: 0; }
+        .stats-lifetime-row > * + * { margin-left: 12px; }
+        [dir="rtl"] .stats-lifetime-row > * + * { margin-left: 0; margin-right: 12px; }
+        .stats-lifetime-icon { flex: 0 0 auto; width: 20px; height: 20px; color: var(--on-surface-variant); }
+        .stats-lifetime-label { flex: 1; min-width: 0; color: var(--on-surface-variant); font-size: var(--fs-label); }
+        .stats-lifetime-value { color: var(--on-surface); font-size: var(--fs-title); white-space: nowrap; font-variant-numeric: tabular-nums; }
+        /* ===== SESSION LIST (mock list rows, grouped by day) =====
+           CHARGING._renderSessionCards() emits one .session-item per session;
+           the first session of a day starts with .session-day-head. Chrome 58
+           has no flex gap: spacing uses margins (otherwise values run together,
+           e.g. "AC SLOW7.0 kW"). */
+        .charging-session-list { margin-top: 24px; }
+        .session-list-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
+        .session-list-head h2 { min-width: 0; margin: 4px 12px 4px 0; color: var(--on-surface); font-size: var(--fs-title); font-weight: 700; }
+        [dir="rtl"] .session-list-head h2 { margin: 4px 0 4px 12px; }
+        .session-sort {
+            display: -webkit-inline-flex; display: inline-flex; align-items: center;
+            min-height: 44px; padding: 0 4px 0 14px;
+            border-radius: var(--radius-full);
+            background: var(--well); color: var(--on-surface);
+        }
+        [dir="rtl"] .session-sort { padding: 0 14px 0 4px; }
+        .session-sort svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--primary); }
+        .session-sort select {
+            min-height: 44px; margin-left: 4px; padding: 0 8px;
+            border: 0; background: transparent; color: var(--on-surface);
+            font-family: inherit; font-size: var(--fs-label); font-weight: 600; cursor: pointer;
+        }
+        [dir="rtl"] .session-sort select { margin-left: 0; margin-right: 4px; }
+        .session-sort select option { background: var(--tile-raised); color: var(--on-surface); }
+        #sessionList { display: block; }
+        .session-item + .session-item, .session-card + .session-card { margin-top: 10px; }
+        .session-day-head {
+            margin: 16px 4px 8px;
+            color: var(--on-surface-variant);
+            font-size: var(--fs-label);
+            font-weight: 700;
+            line-height: 1.3;
+        }
+        .session-item:first-child > .session-day-head { margin-top: 2px; }
+        .session-card {
+            position: relative;
+            display: grid;
+            grid-template-columns: minmax(200px, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 44px;
+            grid-template-areas:
+                "primary start duration actions"
+                "primary range context actions";
+            grid-column-gap: 20px; grid-row-gap: 10px;
+            column-gap: 20px; row-gap: 10px; align-items: center;
+            min-height: 96px; padding: 14px 8px 14px 18px;
+            overflow: hidden;
+            border-radius: var(--radius-lg);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            transition: -webkit-transform var(--duration-fast) var(--easing-standard);
+            transition: transform var(--duration-fast) var(--easing-standard);
+        }
+        [dir="rtl"] .session-card { padding: 14px 18px 14px 8px; }
+        .session-card:active { -webkit-transform: scale(0.99); transform: scale(0.99); }
+        @media (hover: hover) {
+            .session-card:hover { background-image: linear-gradient(var(--state-hover), var(--state-hover)), linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px); }
+        }
+        .session-primary { grid-area: primary; min-width: 0; }
+        .session-kind-row, .session-energy-row, .session-soc-row, .session-metric, .session-actions {
+            display: flex; align-items: center;
+        }
+        .session-kind-row > * + *, .session-soc-row > * + * { margin-left: 8px; }
+        [dir="rtl"] .session-kind-row > * + *, [dir="rtl"] .session-soc-row > * + * { margin-left: 0; margin-right: 8px; }
+        /* Charge-type chip (mock .kind): DC tertiary, AC fast primary, AC slow
+           tonal, unknown neutral. The label always names the tier. */
+        .session-type {
+            display: inline-flex; align-items: center;
+            min-height: 24px; padding: 0 8px;
+            border-radius: var(--radius-xs);
+            font-size: var(--fs-caption); font-weight: 800; letter-spacing: .03em; line-height: 1.2; text-transform: uppercase;
+            /* Size to content and never wrap or shrink: a shrinking pill
+               collapsed the "AC slow" label to zero width (only the icon + kW
+               chip showed); a wrapping pill grew taller than the date and broke
+               row centring. Sit on one line at natural width. */
+            flex: 0 0 auto; white-space: nowrap;
+        }
+        .session-type svg { width: 14px; height: 14px; flex: 0 0 auto; }
+        .session-type > svg + span { margin-left: 6px; }   /* icon → label */
+        [dir="rtl"] .session-type > svg + span { margin-left: 0; margin-right: 6px; }
+        .session-type-dc   { background: var(--tertiary-soft); color: var(--tertiary); }
+        .session-type-fast { background: var(--primary-soft); color: var(--primary); }
+        .session-type-slow { background: var(--secondary-container); color: var(--on-secondary-container); }
+        .session-type-unk  { background: var(--well-2); color: var(--on-surface-variant); }
+        .session-power-chip {
+            display: inline-flex; align-items: center;
+            min-height: 24px; padding: 0 8px;
+            border-radius: var(--radius-full);
+            background: var(--well-2); color: var(--on-surface-variant);
+            font-size: var(--fs-caption); font-weight: 600; white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        /* Energy, cost and the live badge wrap as one group (negative-margin row). */
+        .session-energy-row { flex-wrap: wrap; align-items: baseline; margin: 8px -10px -4px 0; }
+        .session-energy-row > * { margin: 0 10px 4px 0; }
+        [dir="rtl"] .session-energy-row { margin: 8px 0 -4px -10px; }
+        [dir="rtl"] .session-energy-row > * { margin: 0 0 4px 10px; }
+        .session-energy { color: var(--on-surface); font-size: var(--fs-headline); font-weight: 700; line-height: 1.15; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .session-cost { color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        /* "Charging now" badge (mock .badge) on the open in-progress session. */
+        .session-live {
+            display: inline-flex; align-items: center; flex: 0 0 auto;
+            min-height: 24px; padding: 0 10px;
+            border-radius: var(--radius-full);
+            background: var(--primary-soft); color: var(--primary);
+            font-size: var(--fs-caption); font-weight: 700; white-space: nowrap;
+        }
+        .session-live-dot, .ch-detail-live-dot {
+            flex: 0 0 auto; width: 6px; height: 6px; margin-right: 6px;
+            border-radius: 50%; background: currentColor;
+            animation: chgLivePulse 1.6s ease-in-out infinite;
+        }
+        [dir="rtl"] .session-live-dot, [dir="rtl"] .ch-detail-live-dot { margin-right: 0; margin-left: 6px; }
+        @keyframes chgLivePulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+        .session-soc-row { margin-top: 8px; color: var(--on-surface-variant); font-size: var(--fs-caption); white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .session-soc-row > svg { width: 16px; height: 16px; flex: 0 0 auto; }
+        /* Start → end SoC segment (mock socbar): the fill is offset by a
+           left margin, so the track stays LTR and is mirrored in RTL. */
+        .session-soc-track { display: block; flex: 1 1 auto; min-width: 40px; max-width: 200px; height: 8px; overflow: hidden; border-radius: 4px; background: var(--well-2); direction: ltr; }
+        [dir="rtl"] .session-soc-track { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        .session-soc-fill { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+        .session-card--dc .session-soc-fill { background: var(--tertiary); }
+        .session-estimate-badge {
+            display: inline-flex; align-items: center;
+            min-height: 22px; margin: 10px 6px 0 0; padding: 0 8px;
+            border-radius: var(--radius-full);
+            background: var(--well-2); color: var(--on-surface-variant);
+            font-size: var(--fs-caption); font-weight: 700;
+        }
+        [dir="rtl"] .session-estimate-badge { margin: 10px 0 0 6px; }
+        .session-metric { min-width: 0; }
+        .session-metric > svg { width: 16px; height: 16px; flex: 0 0 auto; margin-right: 10px; color: var(--on-surface-variant); }
+        [dir="rtl"] .session-metric > svg { margin-right: 0; margin-left: 10px; }
+        .session-metric-copy { flex: 1 1 auto; min-width: 0; }
+        .session-metric--start { grid-area: start; }
+        .session-metric--duration { grid-area: duration; }
+        .session-metric--range { grid-area: range; }
+        .session-metric--context { grid-area: context; }
+        .session-metric-value { overflow: hidden; color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .session-metric-label { margin-top: 2px; color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        .session-actions { grid-area: actions; align-self: stretch; flex-direction: column; justify-content: center; }
+        .session-chevron { flex: 0 0 auto; width: 20px; height: 20px; color: var(--on-surface-variant); }
+        [dir="rtl"] .session-chevron { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        /* Per-card delete: revealed on hover / focus where hover exists, always
+           shown on touch. */
+        .session-delete-btn {
+            display: flex; align-items: center; justify-content: center;
+            width: 40px; height: 40px; margin-top: 4px; padding: 0;
+            border: 0; border-radius: var(--radius-full);
+            background: transparent; color: var(--on-surface-variant);
+            cursor: pointer; opacity: 0;
+            transition: opacity var(--duration-fast) var(--easing-standard), background-color var(--duration-fast) var(--easing-standard), color var(--duration-fast) var(--easing-standard);
+        }
+        .session-card:hover .session-delete-btn, .session-card:focus .session-delete-btn, .session-delete-btn:focus { opacity: 1; }
+        @media (hover: hover) {
+            .session-delete-btn:hover { background: var(--danger-soft); color: var(--danger); }
+        }
+        .session-delete-btn svg { width: 18px; height: 18px; }
+        @media (hover: none) { .session-delete-btn { opacity: .7; } }
+        @media (pointer: coarse) { .session-delete-btn { width: 44px; height: 44px; } }
+        #chargingDetail { width: 100%; max-width: 1900px; margin-right: auto; margin-left: auto; }
+        /* Back link (mock .back-link) — stays reachable while session detail scrolls. */
+        .ch-detail-nav {
+            display: flex; align-items: center; min-height: 44px;
+            position: -webkit-sticky;
+            position: sticky;
+            /* Same variable the section tabs stick to; app-shell.js sets it to the
+               mobile header height when the page header is hidden (detail view). */
+            top: calc(var(--page-header-h, 0px) + var(--tabs-h, 48px) + 12px);
+            z-index: 5;
+            margin: 0 0 8px;
+            padding: 6px 0 10px;
+            background: var(--page);
+        }
+        /* Document scrolls (app-tabs.js). .page-body's overflow (styles.css) makes
+           it a scrollport and breaks sticky; the outer ancestors are already fine. */
+        body.charging-page .main-content > .page-body {
+            overflow: visible;
+        }
+        .ch-back-btn {
+            display: inline-flex; align-items: center;   /* svg+span spacing via sibling margin (Chrome-58: flex gap unsupported) */
+            min-height: 44px; margin-left: -6px; padding: 0 12px 0 6px;
+            border: 0; border-radius: var(--radius-full);
+            background: transparent; color: var(--primary);
+            font-family: inherit; font-size: var(--fs-label); font-weight: 600;
+            cursor: pointer;
+        }
+        .ch-back-btn svg { width: 18px; height: 18px; flex: 0 0 auto; }
+        .ch-back-btn svg + span { margin-left: 6px; }
+        [dir="rtl"] .ch-back-btn { margin-left: 0; margin-right: -6px; padding: 0 6px 0 12px; }
+        [dir="rtl"] .ch-back-btn svg { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
+        [dir="rtl"] .ch-back-btn svg + span { margin-left: 0; margin-right: 6px; }
+        @media (hover: hover) {
+            .ch-back-btn:hover { background: var(--primary-soft); }
+        }
+        /* Previous / next session, in the list's sort order. */
+        .ch-pager { display: flex; margin-left: auto; }
+        [dir="rtl"] .ch-pager { margin-left: 0; margin-right: auto; }
+        .ch-back-btn.ch-pager-btn { margin: 0; padding: 0 12px; }
+        [dir="rtl"] .ch-back-btn.ch-pager-btn { margin: 0; padding: 0 12px; }
+        .ch-pager-btn + .ch-pager-btn { margin-left: 4px; }
+        [dir="rtl"] .ch-pager-btn + .ch-pager-btn { margin-left: 0; margin-right: 4px; }
+        .ch-pager-next span + svg { margin-left: 6px; }
+        [dir="rtl"] .ch-pager-next span + svg { margin-left: 0; margin-right: 6px; }
+        .ch-back-btn:disabled { opacity: 0.38; cursor: default; }
+        @media (hover: hover) {
+            .ch-back-btn:disabled:hover { background: transparent; }
+        }
+        /* Title, live badge, subtitle and the danger-tonal delete (mock .detail-head). */
+        .ch-detail-title-row { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 16px; }
+        .ch-detail-title-row > div { flex: 1 1 auto; min-width: 0; }
+        .ch-detail-title-line { display: flex; align-items: center; flex-wrap: wrap; margin: 0 -12px -6px 0; }
+        .ch-detail-title-line > * { margin: 0 12px 6px 0; }
+        [dir="rtl"] .ch-detail-title-line { margin: 0 0 -6px -12px; }
+        [dir="rtl"] .ch-detail-title-line > * { margin: 0 0 6px 12px; }
+        .ch-detail-title-line h2 { min-width: 0; color: var(--on-surface); font-size: var(--fs-headline); font-weight: 700; line-height: 1.2; overflow-wrap: break-word; }
+        .ch-detail-subtitle { margin-top: 4px; color: var(--on-surface-variant); font-size: var(--fs-label); }
+        .ch-detail-live {
+            display: none; align-items: center;
+            min-height: 28px; padding: 0 10px;
+            border-radius: var(--radius-full);
+            background: var(--primary-soft); color: var(--primary);
+            font-size: var(--fs-caption); font-weight: 700; white-space: nowrap;
+        }
+        .ch-detail-delete-btn {
+            display: inline-flex; align-items: center; flex: 0 0 auto;
+            min-height: 40px; margin-left: 12px; padding: 0 16px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--danger-soft); color: var(--danger);
+            font-family: inherit; font-size: var(--fs-label); font-weight: 600;
+            cursor: pointer;
+        }
+        [dir="rtl"] .ch-detail-delete-btn { margin-left: 0; margin-right: 12px; }
+        .ch-detail-delete-btn svg { width: 18px; height: 18px; flex: 0 0 auto; margin-right: 8px; }
+        [dir="rtl"] .ch-detail-delete-btn svg { margin-right: 0; margin-left: 8px; }
+        @media (pointer: coarse) {
+            .ch-detail-delete-btn { min-height: 44px; }
+        }
+        /* Panels are tiles; the overview reads as stat cells split by hairlines. */
+        .ch-detail-panel {
+            margin-bottom: 16px; overflow: hidden;
+            border-radius: var(--radius-tile);
+            background-color: var(--tile);
+            background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+            box-shadow: var(--tile-shadow);
+        }
+        .ch-detail-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+        .ch-detail-overview-item { display: flex; align-items: center; min-width: 0; padding: 18px 20px; }
+        .ch-detail-overview-item + .ch-detail-overview-item { border-left: 1px solid var(--hairline); }
+        [dir="rtl"] .ch-detail-overview-item + .ch-detail-overview-item { border-left: 0; border-right: 1px solid var(--hairline); }
+        .ch-detail-overview-icon {
+            flex: 0 0 auto; width: 40px; height: 40px; margin-right: 14px; padding: 10px;
+            border-radius: 12px; background: var(--well); color: var(--on-surface-variant);
+        }
+        [dir="rtl"] .ch-detail-overview-icon { margin-right: 0; margin-left: 14px; }
+        .ch-detail-overview-copy { min-width: 0; flex: 1; }
+        .ch-detail-kicker, .ch-detail-caption { color: var(--on-surface-variant); font-size: var(--fs-caption); }
+        .ch-detail-value { margin-top: 2px; color: var(--on-surface); font-size: var(--fs-headline); font-weight: 700; line-height: 1.2; overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
+        .ch-detail-soc-top, .ch-detail-location-line { display: flex; align-items: center; justify-content: space-between; }
+        .ch-detail-soc-top > * + *, .ch-detail-location-line > * + * { margin-left: 12px; }
+        [dir="rtl"] .ch-detail-soc-top > * + *, [dir="rtl"] .ch-detail-location-line > * + * { margin-left: 0; margin-right: 12px; }
+        .ch-detail-location-line .ch-detail-value { flex: 1 1 auto; min-width: 0; font-size: var(--fs-title); }
+        .ch-detail-soc-track { height: 8px; margin-top: 10px; overflow: hidden; border-radius: 4px; background: var(--well-2); }
+        .ch-detail-soc-fill { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+        .ch-map-link {
+            display: inline-flex; align-items: center; flex: 0 0 auto;
+            min-height: 36px; padding: 0 14px;
+            border: 0; border-radius: var(--radius-full);
+            background: var(--secondary-container); color: var(--on-secondary-container);
+            font-family: inherit; font-size: var(--fs-label); font-weight: 600;
+            text-decoration: none; white-space: nowrap; cursor: pointer;
+        }
+        @media (pointer: coarse) {
+            .ch-map-link { min-height: 44px; }
+        }
+        /* Metric | Value table: two columns of hairline rows. */
+        .ch-detail-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .ch-detail-metrics > .ch-estimate-disclosure { grid-column: 1 / -1; margin: 8px 16px 16px; background: var(--well); box-shadow: none; }
+        .ch-detail-metric-column { min-width: 0; }
+        .ch-detail-metric-column + .ch-detail-metric-column { border-left: 1px solid var(--hairline); }
+        [dir="rtl"] .ch-detail-metric-column + .ch-detail-metric-column { border-left: 0; border-right: 1px solid var(--hairline); }
+        .ch-detail-metric-head, .ch-detail-metric-row { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; }
+        .ch-detail-metric-head { min-height: 44px; color: var(--on-surface-variant); font-size: var(--fs-caption); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+        .ch-detail-metric-row { min-height: 52px; border-top: 1px solid var(--hairline); }
+        .ch-detail-metric-name { display: flex; align-items: center; min-width: 0; color: var(--on-surface-variant); font-size: var(--fs-label); }
+        .ch-detail-metric-name svg { width: 18px; height: 18px; flex: 0 0 auto; margin-right: 10px; }
+        [dir="rtl"] .ch-detail-metric-name svg { margin-right: 0; margin-left: 10px; }
+        .ch-detail-metric-value { margin-left: 12px; color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+        [dir="rtl"] .ch-detail-metric-value { margin-left: 0; margin-right: 12px; text-align: left; }
+        .ch-detail-cost-edit {
+            width: 100%; box-sizing: border-box;
+            border: 0; border-top: 1px solid var(--hairline);
+            background: transparent; color: inherit; font: inherit;
+            text-align: left; cursor: pointer;
+        }
+        [dir="rtl"] .ch-detail-cost-edit { text-align: right; }
+        @media (hover: hover) {
+            .ch-detail-cost-edit:hover { background: var(--state-hover); }
+        }
+        .ch-detail-cost-edit:focus {
+            outline: 2px solid var(--primary);
+            outline-offset: -2px;
+        }
+        .ch-detail-cost-value { display: flex; align-items: center; margin-left: auto; padding-left: 12px; }
+        [dir="rtl"] .ch-detail-cost-value { margin-left: 0; margin-right: auto; padding-left: 0; padding-right: 12px; }
+        .ch-detail-cost-value > * + * { margin-left: 8px; }
+        [dir="rtl"] .ch-detail-cost-value > * + * { margin-left: 0; margin-right: 8px; }
+        .ch-detail-cost-value > .ch-detail-metric-value { margin-left: 0; margin-right: 0; }
+        .ch-detail-cost-rate { color: var(--on-surface-variant); font-size: var(--fs-caption); font-weight: 400; }
+        .ch-detail-cost-edit-icon { width: 16px; height: 16px; color: var(--on-surface-variant); }
+        /* Chart tiles with well stat cells under each chart. */
+        .ch-detail-chart-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 16px; gap: 16px; }
+        .ch-detail-chart-grid > .ch-detail-panel { margin-bottom: 0; }
+        .ch-detail-chart-card { padding: 20px; }
+        .ch-detail-chart-card canvas { width: 100%; display: block; }
+        .ch-detail-chart-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+        .ch-detail-chart-head h3 { min-width: 0; margin: 0; color: var(--on-surface); font-size: var(--fs-title); font-weight: 600; line-height: 1.25; }
+        .ch-detail-info { flex: 0 0 auto; width: 18px; height: 18px; margin-left: 12px; color: var(--on-surface-variant); }
+        [dir="rtl"] .ch-detail-info { margin-left: 0; margin-right: 12px; }
+        .ch-detail-chart-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-gap: 8px; gap: 8px; margin-top: 12px; }
+        .ch-detail-chart-stat {
+            display: flex; align-items: center;
+            min-width: 0; min-height: 64px; padding: 10px 12px;
+            border-radius: var(--radius-md); background: var(--well);
+        }
+        .ch-detail-chart-stat > svg { width: 22px; height: 22px; margin-right: 10px; flex: 0 0 auto; color: var(--on-surface-variant); }
+        [dir="rtl"] .ch-detail-chart-stat > svg { margin-right: 0; margin-left: 10px; }
+        .ch-detail-chart-stat > div { min-width: 0; flex: 1; }
+        .ch-detail-chart-stat strong, .ch-detail-chart-stat span { display: block; }
+        .ch-detail-chart-stat strong {
+            color: var(--on-surface); font-size: var(--fs-body); font-weight: 700; line-height: 1.2;
+            white-space: normal; overflow-wrap: break-word; font-variant-numeric: tabular-nums;
+        }
+        .ch-detail-chart-stat span { margin-top: 2px; color: var(--on-surface-variant); font-size: var(--fs-caption); white-space: normal; }
+
+        /* ===== BADGES AND WARNINGS (cards and detail) ===== */
+        .calibration-badge {
+            display: inline-flex; align-items: center; min-height: 22px; margin-top: 10px; padding: 0 8px;
+            border-radius: var(--radius-full); background: var(--primary-soft); color: var(--primary);
+            font-size: var(--fs-caption); font-weight: 700;
+        }
+        .quality-warning {
+            display: flex; align-items: center; margin: 10px 0 14px;
+            padding: 10px 12px; border-radius: var(--radius-md);
+            background: var(--warning-soft); color: var(--on-surface);
+            font-size: var(--fs-caption); line-height: 1.45;
+        }
+        .quality-warning-text { flex: 1; min-width: 0; }
+        .quality-info-button {
+            display: inline-flex; align-items: center; justify-content: center;
+            flex: 0 0 auto; width: 32px; height: 32px; margin-left: 10px;
+            padding: 0; border: 1px solid var(--warning); border-radius: var(--radius-full);
+            background: transparent; color: var(--warning); cursor: pointer;
+        }
+        [dir="rtl"] .quality-info-button { margin-left: 0; margin-right: 10px; }
+        @media (hover: hover) {
+            .quality-info-button:hover { background: var(--warning-soft); }
+        }
+        @media (pointer: coarse) {
+            .quality-info-button { width: 40px; height: 40px; }
+        }
+        .quality-info-button svg { width: 16px; height: 16px; }
+
+        /* ===== RESPONSIVE ===== */
+        @media (max-width: 1023px) {
+            .ch-detail-overview { grid-template-columns: minmax(0, 1fr); }
+            .ch-detail-overview-item + .ch-detail-overview-item,
+            [dir="rtl"] .ch-detail-overview-item + .ch-detail-overview-item { border-left: 0; border-right: 0; border-top: 1px solid var(--hairline); }
+        }
+        @media (max-width: 768px) {
+            .charging-detail-open .page-body { padding-top: 12px; }
+            .charging-stats-intro { display: block; }
+            .charging-stats-kicker, [dir="rtl"] .charging-stats-kicker { margin: 0; }
+            .stats-range-tabs { display: flex; width: 100%; margin-top: 12px; }
+            .stats-range-tabs .filter-tab { flex: 1 1 0; min-width: 0; padding: 0 6px; white-space: normal; text-align: center; }
+            .stats-lower-grid, .stats-trend-grid, .ch-detail-chart-grid, .ch-detail-metrics { grid-template-columns: minmax(0, 1fr); }
+            .ch-detail-metric-column + .ch-detail-metric-column,
+            [dir="rtl"] .ch-detail-metric-column + .ch-detail-metric-column { border-left: 0; border-right: 0; border-top: 1px solid var(--hairline); }
+            .charging-session-list { margin-top: 20px; }
+            /* Phone card: the primary block on top, the metrics as a 2x2 below
+               and the chevron/delete stack in its own reserved column. Chrome 58
+               uses the legacy grid-column-gap alias; modern engines column-gap. */
+            .session-card {
+                grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px;
+                grid-template-areas:
+                    "primary primary  actions"
+                    "start   duration actions"
+                    "range   context  actions";
+                grid-column-gap: 12px;
+                column-gap: 12px;
+                min-height: 0; padding: 16px 8px 16px 16px;
+            }
+            [dir="rtl"] .session-card { padding: 16px 16px 16px 8px; }
+        }
+        @media (max-width: 599px) {
+            .hero-row { grid-template-columns: minmax(0, 1fr); grid-gap: 12px; gap: 12px; }
+            .ch-detail-title-row { flex-wrap: wrap; }
+            .ch-detail-title-row > div { flex-basis: 100%; }
+            .ch-detail-delete-btn, [dir="rtl"] .ch-detail-delete-btn { margin: 12px 0 0; }
+            .ch-detail-overview-item { padding: 14px 16px; }
+            .ch-detail-metric-head, .ch-detail-metric-row { padding: 0 16px; }
+            .ch-detail-chart-card { padding: 16px; }
+            /* Three compact cells: icon above the value. */
+            .ch-detail-chart-stat { flex-direction: column; align-items: flex-start; padding: 10px; }
+            .ch-detail-chart-stat > svg, [dir="rtl"] .ch-detail-chart-stat > svg { width: 20px; height: 20px; margin: 0 0 6px; }
+            .ch-detail-chart-stat > div { width: 100%; }
+        }
+        @media (max-width: 480px) {
+            /* Seg + Custom chip share one row on a 390px phone; narrower screens wrap. */
+            .charge-period-seg .filter-tab { padding: 0 12px; }
+            .filter-tab[data-days].active::before { margin-right: 6px; }
+            [dir="rtl"] .filter-tab[data-days].active::before { margin-right: 0; margin-left: 6px; }
+            #chargeCustomTab { padding: 0 14px 0 10px; }
+            [dir="rtl"] #chargeCustomTab { padding: 0 10px 0 14px; }
+            .session-card { grid-column-gap: 10px; column-gap: 10px; padding: 14px 6px 14px 14px; }
+            [dir="rtl"] .session-card { padding: 14px 14px 14px 6px; }
+            .session-metric > svg { width: 16px; height: 16px; margin-right: 8px; }
+            [dir="rtl"] .session-metric > svg { margin-right: 0; margin-left: 8px; }
+            /* Narrow 2x2: values may take two lines instead of clipping. */
+            .session-metric-value {
+                display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+                font-size: var(--fs-label); white-space: normal; overflow-wrap: break-word;
+            }
+            .tariff-row { flex-wrap: wrap; }
+            .tariff-info { flex-basis: 100%; }
+            .tariff-actions { margin: 6px 0 0 auto; }
+            [dir="rtl"] .tariff-actions { margin: 6px auto 0 0; }
+        }
+
+        /* ===== CAR (head unit): 56px targets, 15px body text ===== */
+        :root[data-android-embed="1"] .filter-tab { min-height: 50px; padding: 0 20px; font-size: var(--fs-body); }
+        :root[data-android-embed="1"] #chargeCustomTab,
+        :root[data-android-embed="1"] .calendar-toggle,
+        :root[data-android-embed="1"] .ch-range-apply,
+        :root[data-android-embed="1"] .session-sort,
+        :root[data-android-embed="1"] .session-sort select,
+        :root[data-android-embed="1"] .load-more-btn,
+        :root[data-android-embed="1"] .ch-back-btn,
+        :root[data-android-embed="1"] .ch-detail-delete-btn,
+        :root[data-android-embed="1"] .ch-map-link,
+        :root[data-android-embed="1"] .ch-danger-btn,
+        :root[data-android-embed="1"] .calendar-close,
+        :root[data-android-embed="1"] .ch-estimate-disclosure summary,
+        :root[data-android-embed="1"] .ch-settings-card .btn,
+        :root[data-android-embed="1"] .ch-rate-control > .ch-currency,
+        :root[data-android-embed="1"] .ch-field,
+        :root[data-android-embed="1"] .ch-text-field { min-height: 56px; font-size: var(--fs-body); }
+        :root[data-android-embed="1"] .ch-field input { height: 54px; font-size: var(--fs-body); }
+        @media (min-width: 769px) {
+            :root[data-android-embed="1"] .ch-field { width: 184px; }
+            :root[data-android-embed="1"] .ch-text-field { width: 260px; }
+        }
+        :root[data-android-embed="1"] .session-delete-btn,
+        :root[data-android-embed="1"] .tariff-icon-btn,
+        :root[data-android-embed="1"] .quality-info-button,
+        :root[data-android-embed="1"] .calendar-nav button { width: 56px; height: 56px; }
+        :root[data-android-embed="1"] .calendar-day { height: 56px; min-height: 56px; }
+        :root[data-android-embed="1"] .session-card { grid-template-columns: minmax(200px, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 56px; min-height: 112px; }
+        :root[data-android-embed="1"] .session-metric-label,
+        :root[data-android-embed="1"] .session-soc-row,
+        :root[data-android-embed="1"] .session-type,
+        :root[data-android-embed="1"] .session-power-chip,
+        :root[data-android-embed="1"] .session-live,
+        :root[data-android-embed="1"] .session-estimate-badge,
+        :root[data-android-embed="1"] .ch-stat > small,
+        :root[data-android-embed="1"] .ch-detail-kicker,
+        :root[data-android-embed="1"] .ch-detail-caption,
+        :root[data-android-embed="1"] .ch-legend,
+        :root[data-android-embed="1"] .ch-live .r-hero-stat-label,
+        :root[data-android-embed="1"] .ch-note { font-size: var(--fs-label); }
+        :root[data-android-embed="1"] .ch-stat-copy > span,
+        :root[data-android-embed="1"] .ch-detail-metric-name,
+        :root[data-android-embed="1"] .session-day-head,
+        :root[data-android-embed="1"] .ch-live-kicker,
+        :root[data-android-embed="1"] .ch-unit,
+        :root[data-android-embed="1"] .ch-value-text,
+        :root[data-android-embed="1"] .quality-warning { font-size: var(--fs-body); }
+        :root[data-android-embed="1"] .ch-stat-copy > span { min-height: 20px; line-height: 20px; }
+        :root[data-android-embed="1"] .ch-stat-icon { width: 18px; height: 20px; }
+        :root[data-android-embed="1"] .ch-stat-icon svg { width: 18px; height: 18px; }
+        :root[data-android-embed="1"] .ch-live .r-hero-stat-value { font-size: var(--fs-title); }
+        @media (min-width: 1024px) {
+            :root[data-android-embed="1"] .ch-stat-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+            :root[data-android-embed="1"] .ch-stat-grid > .ch-stat { grid-column: auto; }
+        }
+        @media (max-width: 768px) {
+            :root[data-android-embed="1"] .session-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 56px; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .session-live-dot, .ch-detail-live-dot, .ch-skeleton-card { animation: none; }
+            .session-card, .ch-range-row, .filter-tab, .calendar-toggle, .calendar-day, .session-delete-btn { transition: none; }
+            .session-card:active { -webkit-transform: none; transform: none; }
+        }
+    </style>
+</head>
+<body class="charging-page">
+    <div class="app-layout">
+        <!-- App shell sidebar (rendered by ../shared/app-shell.js?v=24) -->
+        <div id="app-shell-mount"></div>
+        <main class="main-content">
+            <div class="mobile-header">
+                <button class="menu-toggle" onclick="toggleSidebar()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                </button>
+                <span id="chargingMobileTitle" style="font-weight:600;">Charging</span>
+                <div style="width:40px;"></div>
+            </div>
+
+            <header class="page-header charging-page-header">
+                <div class="charging-page-heading">
+                    <h1 class="page-title" id="chargingPageTitle">Charging</h1>
+                    <p data-i18n="charge.subtitle">Monitor your charging sessions and energy usage</p>
+                </div>
+                <div class="header-actions">
+                    <div class="header-badge">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                        <span id="currentTime">--:--</span>
+                    </div>
+                </div>
+            </header>
+
+            <div class="page-body">
+                <!-- ========== SESSION LIST VIEW ========== -->
+                <div id="sessionListView">
+
+                    <section class="charging-stats-intro" data-tab="stats">
+                        <div class="charging-stats-kicker" data-i18n="charge.stats_intro">Charging insights and usage trends</div>
+                        <div class="filter-tabs stats-range-tabs charge-period-control" id="statsPeriodTabs">
+                            <button class="filter-tab active" data-days="7" onclick="CHARGING.quickFilter(7, this)" data-i18n="charge.filter_7d">7 days</button>
+                            <button class="filter-tab" data-days="30" onclick="CHARGING.quickFilter(30, this)" data-i18n="charge.filter_30d">30 days</button>
+                            <button class="filter-tab" data-days="0" onclick="CHARGING.quickFilter(0, this)" data-i18n="charge.filter_all">All time</button>
+                        </div>
+                    </section>
+
+                    <!-- Hero (Stats tab): live SoC, measured/period power, cost and completion -->
+                    <div class="hero-row" data-tab="stats" id="heroRow">
+                        <div class="ch-hero-card ch-hero-card--soc app-surface-card" id="socHeroCard">
+                            <div class="dashboard-soc-gauge">
+                                <canvas id="socCircleCanvas" width="112" height="112" data-css-size="112" aria-hidden="true"></canvas>
+                                <div class="dashboard-soc-gauge-copy">
+                                    <strong class="dashboard-soc-gauge-value" id="socCircleValue">--</strong>
+                                    <span class="dashboard-soc-gauge-label" data-i18n="charge.hero_soc">State of charge</span>
+                                </div>
+                            </div>
+                            <div class="dashboard-soc-meta">
+                                <span class="dashboard-soc-meta-item">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 17v-5l1.6-4.5h10.8L19 12v5"/><path d="M5 13h14M7 17v2M17 17v2"/><circle cx="8" cy="15" r="1" fill="currentColor" stroke="none"/><circle cx="16" cy="15" r="1" fill="currentColor" stroke="none"/></svg>
+                                    <span id="socRangeValue">--</span>
+                                </span>
+                                <span class="dashboard-soc-meta-divider"></span>
+                                <span class="dashboard-soc-meta-item">
+                                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.2-4.35-9.55-8.22C.3 9.24 2.25 5 6.35 5A5.14 5.14 0 0 1 12 8.09 5.14 5.14 0 0 1 17.65 5c4.1 0 6.05 4.24 3.9 7.78C19.2 16.65 12 21 12 21Z"/></svg>
+                                    <span id="socSohValue">SOH --</span>
+                                </span>
+                            </div>
+                        </div>
+                        <div class="ch-hero-card app-surface-card" id="kwhHeroCard">
+                            <div class="ch-metric-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg>
+                            </div>
+                            <div class="ch-metric-copy">
+                                <div class="card-title" id="kwhHeroLabel" data-i18n="charge.hero_avg_power">Average power</div>
+                                <div class="ch-hero-big"><span id="kwhHeroValue">--</span> <span class="ch-hero-unit" id="kwhHeroUnit">kW</span></div>
+                                <div class="ch-hero-sub" id="kwhHeroSub"></div>
+                            </div>
+                        </div>
+                        <div class="ch-hero-card app-surface-card" id="costHeroCard">
+                            <div class="ch-metric-icon ch-metric-icon--cost">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M8.5 9.5c0-1.4 1.4-2.5 3.5-2.5s3.5 1 3.5 2.4c0 3.6-7 1.4-7 5 0 1.5 1.5 2.6 3.7 2.6s3.6-1.1 3.6-2.6"/><path d="M12 5v14"/></svg>
+                            </div>
+                            <div class="ch-metric-copy">
+                                <div class="card-title" id="costHeroLabel" data-i18n="charge.hero_cost">Cost per kWh</div>
+                                <div class="ch-hero-big" id="costHeroValue">--</div>
+                                <div class="ch-hero-sub" id="costHeroSub"></div>
+                            </div>
+                        </div>
+                        <div class="ch-hero-card app-surface-card" id="completionHeroCard" style="display:none;">
+                            <div class="ch-metric-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                            </div>
+                            <div class="ch-metric-copy">
+                                <div class="card-title" data-i18n="charge.metric_ttf">Time to full</div>
+                                <div class="ch-hero-big" id="completionHeroValue">--</div>
+                                <div class="ch-hero-sub" id="completionHeroSub"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <details class="ch-estimate-disclosure" data-tab="stats" id="statsEstimateDisclosure" style="display:none;">
+                        <summary data-i18n="charge.estimated_values">Estimated values</summary>
+                        <p data-i18n="charge.estimated_explanation">OverDrive labels a value as estimated when the vehicle does not provide a direct reading. Estimated power is calculated from battery data; estimated energy and cost use battery/SOC changes and the configured tariff. Peak power is shown only from real power samples.</p>
+                    </details>
+
+                    <!-- SoC over time (Stats tab) -->
+                    <div class="ch-card stats-soc-card app-surface-card" data-tab="stats">
+                        <div class="ch-card-head">
+                            <h3 class="stats-card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 1h6v3"/><path d="M9 14h6"/></svg>
+                                <span data-i18n="charge.chart_soc_title">State of charge over time</span>
+                            </h3>
+                            <div class="filter-tabs ch-period-tabs" id="socPeriodTabs">
+                                <button class="filter-tab" data-hours="24" onclick="CHARGING.socPeriod(24, this)" data-i18n="charge.period_24h">24h</button>
+                                <button class="filter-tab active" data-hours="168" onclick="CHARGING.socPeriod(168, this)" data-i18n="charge.period_7d">7d</button>
+                                <button class="filter-tab" data-hours="720" onclick="CHARGING.socPeriod(720, this)" data-i18n="charge.period_30d">30d</button>
+                            </div>
+                        </div>
+                        <canvas id="socChart"></canvas>
+                    </div>
+
+                    <!-- Trend / lifetime cards (Stats tab). These are derived from
+                         completed charging sessions, so they're HIDDEN until at
+                         least one session exists (JS toggles via these ids) — no
+                         point showing empty chart frames. -->
+                    <div class="stats-lower-grid" data-tab="stats" id="statsLowerGrid" style="display:none;">
+                        <div class="ch-card app-surface-card" id="efficiencyCard" style="display:none;">
+                            <h3 class="stats-card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg>
+                                <span data-i18n="charge.chart_energy_title">Energy per charge</span>
+                            </h3>
+                            <div class="ch-card-sub" data-i18n="charge.chart_energy_sub">kWh added each session — DC blue, AC teal</div>
+                            <div class="ch-legend"><span><i class="ch-legend-ac"></i><span data-i18n="charge.tariff_ac_short">AC</span></span><span><i class="ch-legend-dc"></i><span data-i18n="charge.tariff_dc_short">DC</span></span></div>
+                            <canvas id="efficiencyChart"></canvas>
+                        </div>
+                        <div class="ch-card app-surface-card" id="lifetimeCard" style="display:none;">
+                            <h3 class="stats-card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                                <span data-i18n="charge.lifetime_stats_title">Lifetime stats</span>
+                            </h3>
+                            <div class="stats-lifetime-list">
+                                <div class="stats-lifetime-row"><svg class="stats-lifetime-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg><span class="stats-lifetime-label" data-i18n="charge.lifetime_energy">Total energy</span><strong class="stats-lifetime-value" id="lifetimeEnergy">--</strong></div>
+                                <div class="stats-lifetime-row"><svg class="stats-lifetime-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M9 12h6"/><path d="M12 9v6"/></svg><span class="stats-lifetime-label" data-i18n="charge.lifetime_sessions">Total sessions</span><strong class="stats-lifetime-value" id="lifetimeSessions">--</strong></div>
+                                <div class="stats-lifetime-row"><svg class="stats-lifetime-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9 9h6M9 15h6M12 6v12"/></svg><span class="stats-lifetime-label" data-i18n="charge.lifetime_cost">Total cost</span><strong class="stats-lifetime-value" id="lifetimeCost">--</strong></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="stats-trend-grid" data-tab="stats" id="statsTrendGrid" style="display:none;">
+                        <div class="ch-card app-surface-card" id="sohTrendCard" style="display:none;">
+                            <h3 data-i18n="charge.chart_soh_title">Battery health trend</h3>
+                            <canvas id="sohTrendChart"></canvas>
+                        </div>
+                        <div class="ch-card app-surface-card" id="monthlyCostCard" style="display:none;">
+                            <h3 data-i18n="charge.chart_cost_title">Energy cost</h3>
+                            <canvas id="monthlyCostChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Empty-state for the Stats tab when no charging sessions
+                         have been recorded yet (only the SoC chart + hero show). -->
+                    <div class="ch-card empty-state" data-tab="stats" id="statsEmptyState" style="display:none;">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg>
+                        <div id="statsEmptyMsg" data-i18n="charge.no_data_yet">No charging data yet</div>
+                        <div style="font-size:13px;margin-top:6px;" data-i18n="charge.no_data_hint">Trends and totals appear after your first recorded charge</div>
+                    </div>
+
+                    <!-- Charge in progress (Sessions tab, mock "Charging now" tile).
+                         Stays hidden until CHARGING._renderLiveTile() sees a live charge. -->
+                    <section class="r-hero ch-live" data-tab="sessions" id="chargeLiveTile" style="display:none;" aria-labelledby="chargeLiveKicker chargeLiveTitle">
+                        <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg></span>
+                        <div class="r-hero-text">
+                            <p class="ch-live-kicker" id="chargeLiveKicker"></p>
+                            <h2 class="r-hero-title" id="chargeLiveTitle">--</h2>
+                            <div class="ch-live-bar" aria-hidden="true"><span id="chargeLiveFill"></span></div>
+                        </div>
+                        <div class="r-hero-stats" id="chargeLiveStats">
+                            <div class="r-hero-stat" id="chargeLivePowerStat"><span class="r-hero-stat-label" data-i18n="charge.metric_power">Power</span><span class="r-hero-stat-value" id="chargeLivePower">--</span></div>
+                            <div class="r-hero-stat" id="chargeLiveAddedStat"><span class="r-hero-stat-label" data-i18n="charge.metric_session">Added</span><span class="r-hero-stat-value" id="chargeLiveAdded">--</span></div>
+                            <div class="r-hero-stat" id="chargeLiveCostStat"><span class="r-hero-stat-label" data-i18n="charge.hero_cost_session">Cost this session</span><span class="r-hero-stat-value" id="chargeLiveCost">--</span></div>
+                            <div class="r-hero-stat" id="chargeLiveTempStat"><span class="r-hero-stat-label" data-i18n="charge.detail_temp">Battery temp</span><span class="r-hero-stat-value" id="chargeLiveTemp">--</span></div>
+                            <div class="r-hero-stat" id="chargeLiveTtfStat"><span class="r-hero-stat-label" data-i18n="charge.metric_ttf">Time to full</span><span class="r-hero-stat-value" id="chargeLiveTtf">--</span></div>
+                        </div>
+                    </section>
+
+                    <!-- Filters (Sessions tab) -->
+                    <div data-tab="sessions" id="sessionFilters">
+                        <div class="filter-tabs charge-segmented-control charge-period-control">
+                            <!-- Seg wrapper is presentational: charging.js finds the
+                                 buttons with descendant selectors (.charge-period-control .filter-tab). -->
+                            <div class="charge-period-seg">
+                                <button class="filter-tab active" data-days="7" onclick="CHARGING.quickFilter(7, this)" data-i18n="charge.filter_7d">7 days</button>
+                                <button class="filter-tab" data-days="30" onclick="CHARGING.quickFilter(30, this)" data-i18n="charge.filter_30d">30 days</button>
+                                <button class="filter-tab" data-days="0" onclick="CHARGING.quickFilter(0, this)" data-i18n="charge.filter_all">All time</button>
+                            </div>
+                            <button class="filter-tab" id="chargeCustomTab" onclick="CHARGING.toggleCustomRange(this)">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="3"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="16" y1="2" x2="16" y2="6"/><path d="M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01"/></svg>
+                                <span data-i18n="charge.filter_custom">Custom</span>
+                            </button>
+                            <label class="session-sort app-chip charge-location-chip" id="chargeLocationFilterRow" for="sessionLocationFilter" style="display:none;">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>
+                                <select id="sessionLocationFilter" aria-label="Location" data-i18n-attr="aria-label:charge.filter_location" onchange="CHARGING.setLocationFilter(this.value)">
+                                    <option value="" data-i18n="charge.filter_all_locations">All locations</option>
+                                </select>
+                            </label>
+                        </div>
+                    </div>
+                    <!-- Custom date range (hidden until "Custom" is tapped); outside
+                         #sessionFilters so the sticky shell stays compact. -->
+                    <div data-tab="sessions" id="chargeCustomRangeSlot">
+                        <div class="ch-range-row" id="chargeRangeRow">
+                            <div class="ch-range-dates">
+                                <button class="calendar-toggle" id="chargeFromToggle" onclick="CHARGING.openCalendar('from')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                                    <span id="chargeFromText" data-i18n="charge.range_from">From</span>
+                                </button>
+                                <span class="ch-range-arrow">→</span>
+                                <button class="calendar-toggle" id="chargeToToggle" onclick="CHARGING.openCalendar('to')">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                                    <span id="chargeToText" data-i18n="charge.range_to">To</span>
+                                </button>
+                            </div>
+                            <button class="btn btn-primary ch-range-apply" onclick="CHARGING.applyCustomRange()" data-i18n="charge.range_apply">Apply</button>
+                        </div>
+                    </div>
+
+                    <!-- Period summary (Sessions tab) -->
+                    <div data-tab="sessions" id="chargeSummary">
+                        <div class="ch-summary-actions" id="chargeSummaryActions" style="display:none;">
+                            <button type="button" class="filter-tab ch-copy-summary-btn" id="copyLocationSummaryBtn" onclick="CHARGING.copyLocationSummary()" data-i18n="charge.copy_summary">Copy summary</button>
+                        </div>
+                        <div class="ch-stat-grid">
+                            <div class="ch-stat ch-stat--sessions app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 12a4 4 0 0 1 4-4h3a4 4 0 0 1 0 8h-1"/><path d="M16 12a4 4 0 0 1-4 4H9a4 4 0 0 1 0-8h1"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_sessions">Sessions</span><strong id="summarySessions">--</strong></div></div><small data-i18n="charge.summary_sessions_desc">Total charging sessions</small></div>
+                            <div class="ch-stat ch-stat--energy app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.4 2 4.8 13.2h6.1L9.8 22l9.4-12.5h-6.1L13.4 2z"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_energy">Energy</span><strong id="summaryEnergy">--</strong></div></div><small data-i18n="charge.summary_energy_desc">Total energy delivered</small></div>
+                            <div class="ch-stat ch-stat--cost app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7a3 3 0 0 1 3-3h11v16H7a3 3 0 0 1-3-3V7z"/><path d="M4 8h14M14 12h7v5h-7a2.5 2.5 0 0 1 0-5z"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_cost">Cost</span><strong id="summaryCost">--</strong></div></div><small data-i18n="charge.summary_cost_desc">Total charging cost</small></div>
+                            <div class="ch-stat ch-stat--type app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M8 9v3M16 9v3M8 17h8"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_dc_ac">DC / AC</span><strong id="summaryDcAc">--</strong></div></div><small data-i18n="charge.summary_dc_ac_desc">DC / AC sessions</small></div>
+                            <div class="ch-stat ch-stat--range app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_range_gained">Range added</span><strong id="summaryRangeGained">--</strong></div></div><small data-i18n="charge.summary_range_desc">Total range added</small></div>
+                        </div>
+                        <details class="ch-estimate-disclosure" id="summaryEstimateDisclosure" style="display:none;">
+                            <summary data-i18n="charge.estimated_values">Estimated values</summary>
+                            <p data-i18n="charge.estimated_explanation">OverDrive labels a value as estimated when the vehicle does not provide a direct reading. Estimated power is calculated from battery data; estimated energy and cost use battery/SOC changes and the configured tariff. Peak power is shown only from real power samples.</p>
+                        </details>
+                    </div>
+
+                    <!-- Session list (Sessions tab) -->
+                    <div class="charging-session-list" data-tab="sessions">
+                        <div class="session-list-head">
+                            <h2 data-i18n="charge.sessions_title">Charging sessions</h2>
+                            <label class="session-sort app-chip" for="sessionSort">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h10M4 12h7M4 17h4"/><path d="m15 14 3 3 3-3M18 17V6"/></svg>
+                                <select id="sessionSort" onchange="CHARGING.sortSessions(this.value)">
+                                    <option value="recent" data-i18n="charge.sort_recent">Most recent</option>
+                                    <option value="oldest" data-i18n="charge.sort_oldest">Oldest first</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div id="sessionListSkeleton">
+                            <div class="ch-skeleton-card" style="margin-bottom:12px;"></div>
+                            <div class="ch-skeleton-card" style="margin-bottom:12px;"></div>
+                            <div class="ch-skeleton-card"></div>
+                        </div>
+                        <div id="sessionList"></div>
+                        <div class="empty-state" id="sessionEmptyState" style="display:none;">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg>
+                            <div data-i18n="charge.no_sessions_yet">No charging sessions yet</div>
+                            <div style="font-size:13px;margin-top:6px;" data-i18n="charge.no_sessions_hint">Sessions appear automatically when you plug in to charge</div>
+                        </div>
+                        <button class="load-more-btn" id="loadMoreBtn" style="display:none;" onclick="CHARGING.loadMore()" data-i18n="charge.load_more">Load More</button>
+                    </div>
+
+                    <!-- Settings tab: shared settings-kit sections (card head with
+                         icon chip, .setting-row rows). -->
+                    <div class="card ch-settings-card" data-tab="settings">
+                        <div class="card-header">
+                            <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 L4 14 h7 l-1 8 9-12 h-7 z"/></svg><span data-i18n="charge.settings_title">Charging Analytics</span></h3>
+                        </div>
+                        <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="charge.settings_auto_record">Automatically record charging sessions</div>
+                                <div class="setting-desc" data-i18n="charge.settings_auto_record_desc">Logs each charge as a session with power, cost and battery data</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch"><input type="checkbox" id="chargingEnabled" checked onchange="CHARGING.showApplyNeeded()"><span class="toggle-slider"></span></label>
+                            </div>
+                        </div>
+                        <!-- Electricity Rate — currency + per-kWh price together in
+                             one control, identical layout to the Trips page (both
+                             read/write the same shared tripAnalytics rate/currency). -->
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="charge.settings_rate">Electricity Rate</div>
+                                <div class="setting-desc" data-i18n="charge.settings_rate_desc">Cost per kWh, shared with Trips</div>
+                            </div>
+                            <div class="setting-control ch-rate-control">
+                                <select id="currencySelect" class="select-input ch-currency" onchange="CHARGING.showApplyNeeded()">
+                                    <optgroup label="Common" data-i18n-attr="label:common.tz_group_common">
+                                        <option value="$">$ USD</option>
+                                        <option value="€">€ EUR</option>
+                                        <option value="£">£ GBP</option>
+                                        <option value="¥">¥ JPY</option>
+                                        <option value="A$">A$ AUD</option>
+                                        <option value="C$">C$ CAD</option>
+                                        <option value="CHF ">CHF</option>
+                                    </optgroup>
+                                    <optgroup label="Asia / Pacific" data-i18n-attr="label:common.tz_group_asia">
+                                        <option value="₹">₹ INR</option>
+                                        <option value="रू">रू NPR</option>
+                                        <option value="CN¥">CN¥ CNY</option>
+                                        <option value="HK$">HK$ HKD</option>
+                                        <option value="NT$">NT$ TWD</option>
+                                        <option value="₩">₩ KRW</option>
+                                        <option value="฿">฿ THB</option>
+                                        <option value="RM">RM MYR</option>
+                                        <option value="S$">S$ SGD</option>
+                                        <option value="Rp">Rp IDR</option>
+                                        <option value="₱">₱ PHP</option>
+                                        <option value="₫">₫ VND</option>
+                                        <option value="₸">₸ KZT</option>
+                                        <option value="NZ$">NZ$ NZD</option>
+                                    </optgroup>
+                                    <optgroup label="Middle East / Africa" data-i18n-attr="label:common.tz_group_mideast">
+                                        <option value="AED ">AED</option>
+                                        <option value="SAR ">SAR</option>
+                                        <option value="QAR ">QAR</option>
+                                        <option value="₪">₪ ILS</option>
+                                        <option value="R ">R ZAR</option>
+                                    </optgroup>
+                                    <optgroup label="Europe (non-EUR)" data-i18n-attr="label:common.tz_group_europe">
+                                        <option value="NOK ">NOK kr</option>
+                                        <option value="SEK ">SEK kr</option>
+                                        <option value="DKK ">DKK kr</option>
+                                        <option value="zł">zł PLN</option>
+                                        <option value="Kč">Kč CZK</option>
+                                        <option value="Ft">Ft HUF</option>
+                                        <option value="₺">₺ TRY</option>
+                                        <option value="₽">₽ RUB</option>
+                                        <option value="₴">₴ UAH</option>
+                                    </optgroup>
+                                    <optgroup label="Latin America" data-i18n-attr="label:common.tz_group_latam">
+                                        <option value="R$">R$ BRL</option>
+                                        <option value="MX$">MX$ MXN</option>
+                                        <option value="AR$">AR$ ARS</option>
+                                        <option value="CLP$">CLP$ CLP</option>
+                                        <option value="S/">S/ PEN</option>
+                                        <option value="COL$">COL$ COP</option>
+                                    </optgroup>
+                                </select>
+                                <label class="ch-field"><input type="number" id="rateInput" placeholder="0.00" step="0.01" min="0" onchange="CHARGING.showApplyNeeded()" aria-label="Electricity Rate" data-i18n-attr="aria-label:charge.settings_rate"><span class="ch-unit">/kWh</span></label>
+                            </div>
+                        </div>
+                        <!-- DC rate is charging-specific (no Trips equivalent); kept
+                             as its own row with the same currency/kWh framing. -->
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="charge.settings_dc_rate">DC Fast Rate (optional)</div>
+                                <div class="setting-desc" data-i18n="charge.settings_dc_rate_desc">Separate tariff for DC fast charging; leave 0 to use the base rate</div>
+                            </div>
+                            <div class="setting-control ch-rate-control">
+                                <label class="ch-field"><input type="number" id="dcRateInput" placeholder="0.00" step="0.01" min="0" onchange="CHARGING.showApplyNeeded()" aria-label="DC Fast Rate (optional)" data-i18n-attr="aria-label:charge.settings_dc_rate"><span class="ch-unit">/kWh</span></label>
+                            </div>
+                        </div>
+                        <div class="settings-button-row ch-apply-row">
+                            <button class="btn btn-primary" id="chargingApplyBtn" onclick="CHARGING.saveSettings()" disabled data-i18n="common.apply_changes">Apply Changes</button>
+                        </div>
+                        <div class="ch-note" data-i18n="charge.baking_note">Detailed metrics fill in as you complete new charges</div>
+                        </div>
+                    </div>
+
+                    <!-- Location tariffs. Rows are built by CHARGING._tariffRow(), which
+                         also attaches its own edit/delete/default handlers — only the
+                         add/save/cancel buttons are wired inline here. -->
+                    <div class="card ch-settings-card" data-tab="settings">
+                        <div class="card-header">
+                            <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg><span data-i18n="charge.tariffs_title">Tariffs by Location</span></h3>
+                        </div>
+                        <div class="card-body">
+                        <div class="ch-group-desc" data-i18n="charge.tariffs_desc">Save a rate for a place; charges near it are priced with it automatically.</div>
+
+                        <div id="tariffList"></div>
+
+                        <div id="tariffEmpty" style="display:none;">
+                            <div class="ch-note" data-i18n="charge.tariffs_empty">No location tariffs yet</div>
+                            <div class="ch-note" data-i18n="charge.tariffs_empty_hint">Add one while parked where you charge.</div>
+                        </div>
+
+                        <div id="tariffFallbackNote" class="ch-note" style="display:none;"></div>
+
+                        <div class="settings-button-row ch-tariff-add-row">
+                            <button class="btn btn-secondary" id="tariffAddBtn" onclick="CHARGING.openTariffEditor()" data-i18n="charge.tariff_add_here">Add tariff for this location</button>
+                        </div>
+
+                        <!-- Editor. display:none is load-bearing: renderTariffs() reads
+                             this element's inline display to decide if it is open. -->
+                        <div id="tariffEditor" style="display:none;">
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="charge.tariff_label">Label</div>
+                                </div>
+                                <div class="setting-control">
+                                    <input type="text" id="tariffLabelInput" class="ch-text-field" maxlength="48" data-i18n-attr="placeholder:charge.tariff_label_placeholder;aria-label:charge.tariff_label" placeholder="Home" aria-label="Label">
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="charge.tariff_ac_rate">AC rate</div>
+                                </div>
+                                <div class="setting-control ch-rate-control">
+                                    <label class="ch-field"><input type="number" id="tariffAcRateInput" placeholder="0.00" step="0.01" min="0" aria-label="AC rate" data-i18n-attr="aria-label:charge.tariff_ac_rate"><span class="ch-unit">/kWh</span></label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="charge.tariff_dc_rate">DC rate (optional)</div>
+                                    <div class="setting-desc" data-i18n="charge.tariff_dc_rate_hint">Leave blank to use the AC rate for DC charges.</div>
+                                </div>
+                                <div class="setting-control ch-rate-control">
+                                    <label class="ch-field"><input type="number" id="tariffDcRateInput" placeholder="0.00" step="0.01" min="0" aria-label="DC rate (optional)" data-i18n-attr="aria-label:charge.tariff_dc_rate"><span class="ch-unit">/kWh</span></label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="charge.tariff_radius">Match radius</div>
+                                    <div class="setting-desc" data-i18n="charge.tariff_radius_hint">How close a charge must be to use this tariff.</div>
+                                </div>
+                                <div class="setting-control ch-rate-control">
+                                    <label class="ch-field"><input type="number" id="tariffRadiusInput" step="5" min="25" max="2000" aria-label="Match radius" data-i18n-attr="aria-label:charge.tariff_radius"><span class="ch-unit">m</span></label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="charge.tariff_location">Location</div>
+                                    <div class="setting-desc" id="tariffLocPickHint" style="display:none;" data-i18n="charge.tariff_loc_pick_desc">Or choose a place from charging history</div>
+                                </div>
+                                <div class="setting-control">
+                                    <select id="tariffLocPick" class="ch-text-field" style="display:none;margin-bottom:6px;" onchange="CHARGING.setTariffPinFromPick(this.value)" aria-label="Location source" data-i18n-attr="aria-label:charge.tariff_location"></select>
+                                    <span id="tariffLocText" class="ch-value-text">--</span>
+                                </div>
+                            </div>
+                            <div id="tariffError" class="ch-note" style="display:none;color:var(--status-danger);"></div>
+                            <div class="settings-button-row ch-apply-row">
+                                <button class="btn btn-primary" id="tariffSaveBtn" onclick="CHARGING.saveTariff()" data-i18n="common.save">Save</button>
+                                <button class="btn btn-secondary" onclick="CHARGING.closeTariffEditor()" data-i18n="common.cancel">Cancel</button>
+                            </div>
+                        </div>
+                        </div>
+                    </div>
+
+                    <div class="card ch-settings-card ch-settings-card--data" data-tab="settings">
+                        <div class="card-header">
+                            <h3 class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span data-i18n="charge.settings_data_title">Data</span></h3>
+                        </div>
+                        <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="charge.settings_clear">Clear charging history</div>
+                                <div class="setting-desc" data-i18n="charge.settings_clear_desc">Permanently delete all recorded charging sessions and curves</div>
+                            </div>
+                            <div class="setting-control">
+                                <button class="btn btn-danger ch-danger-btn" onclick="CHARGING.clearHistory()" data-i18n="charge.settings_clear">Clear charging history</button>
+                            </div>
+                        </div>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- ========== DETAIL DRILL-IN (no data-tab) ========== -->
+                <div id="chargingDetail" class="hidden">
+                    <div class="ch-detail-nav">
+                        <button class="ch-back-btn" onclick="CHARGING.hideDetail()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+                            <span data-i18n="charge.detail_back">Back to sessions</span>
+                        </button>
+                        <span class="ch-pager">
+                            <button type="button" class="ch-back-btn ch-pager-btn" id="detailPrevBtn" onclick="CHARGING.navigateSession(-1)" disabled>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                                <span data-i18n="common.nav_previous">Previous</span>
+                            </button>
+                            <button type="button" class="ch-back-btn ch-pager-btn ch-pager-next" id="detailNextBtn" onclick="CHARGING.navigateSession(1)" disabled>
+                                <span data-i18n="common.nav_next">Next</span>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                            </button>
+                        </span>
+                    </div>
+                    <div class="ch-detail-title-row">
+                        <div>
+                            <div class="ch-detail-title-line">
+                                <h2 id="detailTitle">--</h2>
+                                <span class="ch-detail-live" id="detailLivePill"><span class="ch-detail-live-dot"></span><span data-i18n="charge.in_progress">Charging now</span></span>
+                            </div>
+                            <div class="ch-detail-subtitle" id="detailSubtitle"></div>
+                        </div>
+                        <button id="detailDeleteBtn" class="ch-detail-delete-btn" onclick="CHARGING.deleteCurrent()" title="Delete session" data-i18n-attr="title:charge.delete_session_title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                            <span data-i18n="charge.delete_session_title">Delete session</span>
+                        </button>
+                    </div>
+                    <div id="detailQualityWarning" class="quality-warning" style="display:none;"></div>
+
+                    <section class="ch-detail-panel ch-detail-overview app-surface-card">
+                        <div class="ch-detail-overview-item">
+                            <svg class="ch-detail-overview-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></svg>
+                            <div class="ch-detail-overview-copy"><div class="ch-detail-kicker" id="detailTimeLabel">Duration</div><div class="ch-detail-value" id="detailDuration">--</div><div class="ch-detail-caption" id="detailStartedAt">--</div></div>
+                        </div>
+                        <div class="ch-detail-overview-item ch-detail-overview-item--soc">
+                            <svg class="ch-detail-overview-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="17" rx="2"/><path d="M9 2h6v3M9 10h6M9 14h6"/></svg>
+                            <div class="ch-detail-overview-copy"><div class="ch-detail-soc-top"><div class="ch-detail-kicker" data-i18n="charge.hero_soc">State of charge</div><div class="ch-detail-caption" id="detailSocCaption">Start → End</div></div><div class="ch-detail-value" id="detailSocValue">--</div><div class="ch-detail-soc-track"><span class="ch-detail-soc-fill" id="detailSocFill"></span></div></div>
+                        </div>
+                        <div class="ch-detail-overview-item ch-detail-overview-item--location" id="detailLocRow" style="display:none;">
+                            <svg class="ch-detail-overview-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>
+                            <div class="ch-detail-overview-copy"><div class="ch-detail-kicker" data-i18n="charge.detail_location">Location</div><div class="ch-detail-location-line"><div class="ch-detail-value" id="detailLocLabel">--</div><button type="button" id="detailMapLink" class="ch-map-link" onclick="CHARGING.openSessionMap()" data-i18n="charge.view_on_map">View on map</button></div></div>
+                        </div>
+                    </section>
+
+                    <section class="ch-detail-panel ch-detail-metrics app-surface-card">
+                        <div class="ch-detail-metric-column">
+                            <div class="ch-detail-metric-head"><span data-i18n="charge.detail_metric">Metric</span><span data-i18n="charge.detail_value">Value</span></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="12" height="16" rx="2"/><path d="M9 2h6v3M9 9h6M9 13h6"/></svg><span data-i18n="charge.detail_energy_added">Energy added</span></div><strong class="ch-detail-metric-value" id="detailEnergy">--</strong></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h3l2-7 4 14 3-10 2 3h4"/></svg><span id="detailAvgPowerLabel" data-i18n="charge.detail_avg_power">Average power</span></div><strong class="ch-detail-metric-value" id="detailAvgPower">--</strong></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span data-i18n="charge.detail_peak_power">Peak power</span></div><strong class="ch-detail-metric-value" id="detailPeakPower">--</strong></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.5-6-10a6 6 0 0 1 12 0c0 4.5-6 10-6 10z"/></svg><span data-i18n="charge.detail_range_gained">Range gained</span></div><strong class="ch-detail-metric-value" id="detailRangeGained">--</strong></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 13 4-4M7 17h10"/></svg><span data-i18n="charge.detail_odometer">Odometer</span></div><strong class="ch-detail-metric-value" id="detailOdometer">--</strong></div>
+                        </div>
+                        <div class="ch-detail-metric-column">
+                            <div class="ch-detail-metric-head"><span data-i18n="charge.detail_metric">Metric</span><span data-i18n="charge.detail_value">Value</span></div>
+                            <button type="button" class="ch-detail-metric-row ch-detail-cost-edit" onclick="CHARGING.editCost()" title="Edit cost" aria-label="Edit cost" data-i18n-attr="title:charge.edit_cost;aria-label:charge.edit_cost"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7a3 3 0 0 1 3-3h11v16H7a3 3 0 0 1-3-3z"/></svg><span data-i18n="charge.detail_cost">Cost</span></div><div class="ch-detail-cost-value"><strong class="ch-detail-metric-value" id="detailCost">--</strong><span class="ch-detail-cost-rate" id="detailCostRate"></span><svg class="ch-detail-cost-edit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z"/></svg></div></button>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 2v5M15 2v5M6 7h12v3a6 6 0 0 1-12 0zM12 16v6"/></svg><span data-i18n="charge.detail_type">Type</span></div><strong class="ch-detail-metric-value" id="detailType">--</strong></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14.5V5a3 3 0 0 1 6 0v9.5a5 5 0 1 1-6 0z"/></svg><span data-i18n="charge.detail_temp">Battery temp</span></div><strong class="ch-detail-metric-value" id="detailTemp">--</strong></div>
+                            <div class="ch-detail-metric-row"><div class="ch-detail-metric-name"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></svg><span data-i18n="charge.detail_time_to_full">Time to full</span></div><strong class="ch-detail-metric-value" id="detailTimeToFull">--</strong></div>
+                            <div class="ch-detail-metric-row" id="detailTariffStat" style="display:none;"><div class="ch-detail-metric-name"><span data-i18n="charge.detail_tariff">Tariff</span></div><strong class="ch-detail-metric-value" id="detailTariff">--</strong></div>
+                        </div>
+                        <details class="ch-estimate-disclosure" id="detailEstimateDisclosure" style="display:none;"><summary data-i18n="charge.estimated_values">Estimated values</summary><p data-i18n="charge.estimated_explanation">Estimated values are shown when direct readings are unavailable.</p></details>
+                    </section>
+
+                    <div class="ch-detail-chart-grid">
+                        <section class="ch-detail-panel ch-detail-chart-card app-surface-card">
+                            <div class="ch-detail-chart-head"><h3 data-i18n="charge.chart_power_title">Charge power &amp; curve</h3><svg class="ch-detail-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></div>
+                            <canvas id="detailPowerChart"></canvas><div class="ch-note" id="detailNoSamples" style="display:none;" data-i18n="charge.detail_no_samples">No detailed curve recorded for this session</div>
+                            <div class="ch-detail-chart-stats">
+                                <div class="ch-detail-chart-stat ch-detail-stat--peak"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><div><strong id="detailChartPeak">--</strong><span data-i18n="charge.detail_peak_power">Peak power</span></div></div>
+                                <div class="ch-detail-chart-stat ch-detail-stat--duration"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="13" r="8"/><path d="M12 9v5l3 2M9 2h6"/></svg><div><strong id="detailChartDuration">--</strong><span data-i18n="charge.detail_duration">Duration</span></div></div>
+                                <div class="ch-detail-chart-stat ch-detail-stat--soc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="5" width="14" height="17" rx="2"/><path d="M9 2h6v3M9 10h6M9 14h6"/></svg><div><strong id="detailChartSoc">--</strong><span id="detailChartSocLabel">Start → End</span></div></div>
+                            </div>
+                        </section>
+                        <section class="ch-detail-panel ch-detail-chart-card app-surface-card">
+                            <div class="ch-detail-chart-head"><h3 data-i18n="charge.chart_temp_title">Cell temperature (high–low)</h3><svg class="ch-detail-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></div>
+                            <canvas id="detailTempChart"></canvas><div class="ch-note" id="detailTempNoSamples" style="display:none;" data-i18n="charge.detail_no_samples">No detailed curve recorded for this session</div>
+                            <div class="ch-detail-chart-stats">
+                                <div class="ch-detail-chart-stat ch-detail-stat--high"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14.5V5a3 3 0 0 1 6 0v9.5a5 5 0 1 1-6 0z"/><path d="M12 8v8"/></svg><div><strong id="detailTempHigh">--</strong><span data-i18n="charge.detail_highest">Highest</span></div></div>
+                                <div class="ch-detail-chart-stat ch-detail-stat--low"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14.5V5a3 3 0 0 1 6 0v9.5a5 5 0 1 1-6 0z"/><path d="M12 8v8"/></svg><div><strong id="detailTempLow">--</strong><span data-i18n="charge.detail_lowest">Lowest</span></div></div>
+                                <div class="ch-detail-chart-stat ch-detail-stat--avg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14.5V5a3 3 0 0 1 6 0v9.5a5 5 0 1 1-6 0z"/><path d="M12 8v8"/></svg><div><strong id="detailTempAvg">--</strong><span data-i18n="charge.detail_average">Average</span></div></div>
+                            </div>
+                        </section>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Shared calendar popup for the custom date-range picker (mirrors events). -->
+    <div class="calendar-popup" id="chargeCalendarPopup">
+        <div class="calendar-panel">
+            <div class="calendar-header">
+                <span class="calendar-title" id="chargeCalendarTitle">Calendar</span>
+                <div class="calendar-nav">
+                    <button onclick="CHARGING.calPrevMonth()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg></button>
+                    <button onclick="CHARGING.calNextMonth()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg></button>
+                </div>
+            </div>
+            <div class="calendar-grid" id="chargeCalendarGrid"></div>
+            <button class="calendar-close" onclick="CHARGING.closeCalendar()" data-i18n="common.close">Close</button>
+        </div>
+    </div>
+
+    <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+    <div id="toastContainer" class="toast-container"></div>
+
+    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <script src="../shared/range-calendar.js?v=3"></script>
+    <script src="../shared/charging.js?v=59"></script>
+    <script>
+        function toggleSidebar() {
+            var sb = document.getElementById('sidebar');
+            var ov = document.getElementById('sidebarOverlay');
+            if (sb) sb.classList.toggle('open');
+            if (ov) ov.classList.toggle('show');
+        }
+        BYD.i18n.init().then(function () {
+            if (typeof BYD !== 'undefined' && BYD.core) BYD.core.init();
+            CHARGING.init();
+        });
+    </script>
+</body>
+</html>
