@@ -156,7 +156,8 @@ To test the ingress path handling, put any prefix-stripping proxy in front that 
 - `tools/sync_upstream.py <Overdrive-release checkout>` refreshes `upstream/` (check out a
   release tag first). `upstream/UPSTREAM.json` says which release is bundled.
 - `tools/build_addon.py` assembles a *local* add-on in `dist/` that Home Assistant builds
-  itself, for testing changes before a release.
+  itself, for testing changes before a release. It is named "… (dev)" with a "Dashcam (dev)"
+  panel, so it can be installed next to the store add-on; each keeps its own watched state.
 - Releases: bump `odviewer/__init__.py` and `od_recordings_viewer/config.yaml` (CI checks
   they agree), add a `CHANGELOG.md` entry, and push a `vX.Y.Z` tag. The workflow publishes
   `ghcr.io/batista16/od-recordings-viewer:X.Y.Z` for amd64 and arm64.

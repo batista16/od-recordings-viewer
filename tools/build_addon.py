@@ -26,6 +26,11 @@ def main() -> None:
     cfg = OUT / "config.yaml"
     text = re.sub(r'^version: .*$', f'version: "{version}"', cfg.read_text(encoding="utf-8"), flags=re.M)
     text = re.sub(r'^image: .*\n', '', text, flags=re.M)
+    # Marked as the dev build so it can sit next to the store add-on without two identical
+    # "Dashcam" entries in the sidebar.
+    text = re.sub(r'^name: (.*)$', r'name: \1 (dev)', text, count=1, flags=re.M)
+    text = re.sub(r'^panel_title: (.*)$', r'panel_title: \1 (dev)', text, count=1, flags=re.M)
+    text = re.sub(r'^panel_icon: .*$', 'panel_icon: mdi:flask-outline', text, count=1, flags=re.M)
     cfg.write_text(text, encoding="utf-8")
 
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
