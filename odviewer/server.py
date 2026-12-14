@@ -13,9 +13,10 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from . import __version__, mp4, query, timeline
+from . import __version__, export, mp4, query, timeline
 from .library import Library, fmt_size
 from .state import WatchedStore
 
@@ -72,6 +73,7 @@ class App:
         self.tl_builds = threading.Semaphore(2)
         self.tl_frames = threading.Semaphore(6)
         self.frame_dir = data_dir / "frames"
+        self.exporter = export.Exporter(self)
         self.base_path = (cfg.get("base_path") or "").rstrip("/")
         self.upstream_meta = _read_json(ROOT / "upstream" / "UPSTREAM.json")
         # Cache-buster for overlay files: changes whenever any of them changes.
@@ -170,6 +172,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._stats()
         if path.startswith("/api/recordings/inflight/"):
             return self._json({"filename": path.rsplit("/", 1)[-1], "inflight": False})
+        if path.startswith(export.PREFIX):
+            return self._export(method, path[len(export.PREFIX):], params)
         m = re.fullmatch(r"/api/recordings/id/([0-9a-f]{32})/watched", path)
         if m and method == "POST":
             return self._mark_watched(m.group(1))
@@ -407,6 +411,35 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(buf)
                 left -= len(buf)
+
+    def _export(self, method: str, rest: str, params: dict) -> None:
+        """'Save as one video' (the car's DashcamViewExportApi), grid layout, from the footage."""
+        ex = self.app.exporter
+        if rest == "available" and method == "GET":
+            return self._json(ex.available(params.get("ids", "")))
+        if rest == "export" and method == "GET":
+            return self._json(ex.status())
+        if rest == "export" and method == "POST":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n) or b"{}") if 0 <= n <= 65536 else None
+            except ValueError:
+                req = None
+            if not isinstance(req, dict):
+                return self._json({"success": False, "code": "bad_request", "error": "Invalid request"}, 400)
+            code, body = ex.start(req, self._base())
+            return self._json(body, code)
+        if rest == "cancel" and method == "POST":
+            return self._json(ex.cancel())
+        if rest.startswith("file/") and method in ("GET", "HEAD"):
+            f = ex.file(rest[len("file/"):])
+            if not f:
+                return self._error(404, "Not found")
+            st = f.stat()
+            ref = SimpleNamespace(id=f.name, size=st.st_size, mtime_ms=int(st.st_mtime * 1000), path=str(f),
+                                  storage=SimpleNamespace(open=lambda p: open(p, "rb")))
+            return self._video(ref)
+        return self._json({"success": False, "code": "not_found", "error": "Unknown endpoint"}, 404)
 
     def _thumb(self, c) -> None:
         a = self.app
