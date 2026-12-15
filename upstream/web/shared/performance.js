@@ -160,8 +160,10 @@ BYD.performance = {
         }
         window.addEventListener('hashchange', function () {
             self._openSohFix();
+            self._openBatt12vDeepLink();
         });
         this._openSohFix();
+        this._openBatt12vDeepLink();
         this.syncViewLifecycle();
 
         window.addEventListener('resize', () => this.resizeCharts());
@@ -2920,6 +2922,34 @@ BYD.performance = {
         });
     },
 
+    /**
+     * Deep link from the native Diagnostics 12V tile (/performance#batt12v):
+     * Battery tab + scroll to the 12V history card (same chart/API as phone).
+     */
+    _openBatt12vDeepLink() {
+        if (window.location.hash !== '#batt12v') return;
+        const batteryTab = document.querySelector('.bottom-tab[data-tab-target="battery"]');
+        if (batteryTab && this._detectActiveTab() !== 'battery') {
+            batteryTab.click();
+        } else if (this._shouldRunBatteryReports()) {
+            this.fetchBatteryHealth();
+        }
+        var self = this;
+        setTimeout(function () { self._scrollToBatt12vCard(); }, 0);
+    },
+
+    _scrollToBatt12vCard: function () {
+        if (window.location.hash !== '#batt12v') return;
+        requestAnimationFrame(function () {
+            var card = document.getElementById('voltageChartCard');
+            if (card && card.scrollIntoView) {
+                try { card.scrollIntoView(true); } catch (_) {
+                    card.scrollIntoView();
+                }
+            }
+        });
+    },
+
     _openSohFix() {
         this._sohFixPending = window.location.hash === '#soh-fix';
         if (!this._sohFixPending) return;
@@ -3096,21 +3126,24 @@ BYD.performance = {
         }
         var modelId = modelSel ? modelSel.value : '';
 
+        // fetch(), not XMLHttpRequest: the app's WebView re-sends an XHR POST as a GET, so
+        // the model and capacity picked here on the head unit were never saved.
         function postJson(url, payload, successKey, done) {
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', url, true);
-            xhr.setRequestHeader('Content-Type', 'application/json');
-            xhr.onload = function() {
-                var data;
-                try { data = JSON.parse(xhr.responseText); } catch (_) { data = {}; }
-                if (xhr.status >= 200 && xhr.status < 300 && data[successKey] === true) {
-                    done(null);
-                } else {
-                    done(data.error || ('HTTP ' + xhr.status));
-                }
-            };
-            xhr.onerror = function() { done(BYD.i18n.t('errors.network')); };
-            xhr.send(JSON.stringify(payload));
+            fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                credentials: 'same-origin'
+            }).then(function(response) {
+                return response.json().then(function(data) { return data || {}; }, function() { return {}; })
+                    .then(function(data) {
+                        if (response.ok && data[successKey] === true) {
+                            done(null);
+                        } else {
+                            done(data.error || ('HTTP ' + response.status));
+                        }
+                    });
+            }, function() { done(BYD.i18n.t('errors.network')); });
         }
 
         function finish(error) {
@@ -3162,17 +3195,18 @@ BYD.performance = {
 
     resetSohCapacityToAuto: function() {
         var self = this;
-        var xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/performance/soh/nominal', true);
-        xhr.setRequestHeader('Content-Type', 'application/json');
-        xhr.onload = function() {
+        // fetch(), not XMLHttpRequest (the app's WebView turns an XHR POST into a GET)
+        fetch('/api/performance/soh/nominal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nominalKwh: null }),
+            credentials: 'same-origin'
+        }).then(function() {
             self.closeSohCapacityModal();
             self.fetchSohStatus();
-        };
-        xhr.onerror = function() {
+        }, function() {
             self.closeSohCapacityModal();
-        };
-        xhr.send(JSON.stringify({ nominalKwh: null }));
+        });
     },
 
     async resetSoh() {
