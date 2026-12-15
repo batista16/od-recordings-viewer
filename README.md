@@ -144,8 +144,12 @@ state and the thumbnail cache; the footage itself is only read.
   deleted-clip and road-event bands come from the car's own databases, which SafeKeep
   doesn't upload, so those bands stay empty. Clip spans are anchored from the sidecars
   and the MP4 durations, not from the recorder's in-memory start times.
-- ➖ Dashcam-view export and AI incident summaries depend on car-side services and are
-  not served.
+- ✅ Save as one video: picked clips are joined as the recorded 2×2 grid with ffmpeg
+  (stream copy, no re-encoding, sound optional, up to 60 minutes). The video is saved
+  as a replay on the viewer and listed in Replays; the newest 5 are kept (10 GB at most).
+  Nothing runs on the car.
+- ➖ Dashcam-view and one-camera exports (re-encoded on the car), and AI incident
+  summaries, depend on car-side services and are not served.
 
 ## Development
 

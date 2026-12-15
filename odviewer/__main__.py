@@ -18,9 +18,11 @@ import json
 import os
 from pathlib import Path
 
+from .export import SAVED_SOURCE
 from .library import Library
 from .server import App, serve
 from .storage import make_storage
+from .storage.local import LocalStorage
 
 
 def _tz(name: str):
@@ -55,6 +57,11 @@ def main() -> None:
 
     data_dir = Path(cfg.get("data_dir") or "data").resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
+    # The viewer's own saves (Save as one video), listed next to the footage so they show in Replays.
+    exports = data_dir / "exports"
+    exports.mkdir(exist_ok=True)
+    if SAVED_SOURCE not in (n.upper() for n in names):
+        storages.append(LocalStorage(SAVED_SOURCE, {"path": str(exports)}))
     lib = Library(storages, _tz(cfg.get("timezone") or os.environ.get("TZ", "")),
                   int(cfg.get("rescan_seconds", 60)), str(data_dir / "timeline-durations.json"))
     lib.start()

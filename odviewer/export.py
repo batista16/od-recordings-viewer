@@ -3,7 +3,9 @@
 Answers the car's /api/recordings/dashcam-view/ export API (DashcamViewExportApi) from the footage
 with ffmpeg, so the upstream Recordings page's export button and selection-bar action work here
 without touching the car. Only the grid layout ("layout":"grid"): clips are joined as recorded
-with stream copy. One job at a time; only the latest result is kept, in <data>/exports.
+with stream copy. One job at a time. Results are saved as replay_*.mp4 in <data>/exports, which the
+library lists as the SAVED source, so they show up in Replays like the car's saves; only the newest
+KEEP_FILES (and at most KEEP_BYTES) are kept.
 """
 from __future__ import annotations
 
@@ -24,6 +26,10 @@ MIN_MS = 1000
 MAX_COPY_MS = 60 * 60_000
 DASHCAM_MAX_MS = 5 * 60_000  # the car's cap, echoed for the page
 MAX_IDS = 50
+KEEP_FILES = 5
+KEEP_BYTES = 10 * 1024 ** 3
+SAVED_SOURCE = "SAVED"
+REPLAY_RE = re.compile(r"replay_\d{8}_\d{6}(?:_\d+)?\.mp4")
 ID_RE = re.compile(r"[0-9a-f]{32}")
 
 
@@ -170,10 +176,10 @@ class Exporter:
 
     def _run(self, job: Job, items: list, audio: bool, base: str) -> None:
         stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(job.to / 1000))
-        name = f"joined_{stamp}.mp4"
-        work = self.dir / "work"
+        name = self._free_name(stamp)
+        work = self.dir / ".work"  # dot folders are skipped by the library walk
         try:
-            shutil.rmtree(self.dir, ignore_errors=True)  # only the latest export is kept
+            shutil.rmtree(work, ignore_errors=True)
             work.mkdir(parents=True, exist_ok=True)
             rates = [self._audio_rate(c) for c, *_ in items]
             rate = next((r for r in rates if r), 0)
@@ -195,7 +201,7 @@ class Exporter:
                 total_ms += to - frm
             listing = work / "list.txt"
             listing.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            tmp = self.dir / (name + ".part.mp4")
+            tmp = work / name
             args = ["-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0:v"]
             args += ["-map", "0:a?", "-c", "copy"] if with_audio else ["-an", "-c", "copy"]
             self._ffmpeg(job, args + ["-movflags", "+faststart", str(tmp)], total_ms)
@@ -204,6 +210,11 @@ class Exporter:
             job.filename = name
             job.video_url = f"{base}{PREFIX}file/{name}"
             job.progress = 1.0
+            self._prune(out)
+            try:
+                self.app.lib.scan()  # list it in Replays now, not at the next rescan
+            except Exception as e:  # noqa: BLE001 - the periodic rescan catches up
+                print(f"[export] rescan: {e}", flush=True)
             job.state = "done"
         except Exception as e:  # noqa: BLE001 - reported to the page
             if job.cancel:
@@ -232,8 +243,32 @@ class Exporter:
         if p.wait() != 0:
             raise RuntimeError("cancelled" if job.cancel else (err.strip().splitlines() or ["ffmpeg"])[-1])
 
+    def _free_name(self, stamp: str) -> str:
+        """replay_<stamp>.mp4, or the next _N above any in use for that stamp (never a pruned one's name)."""
+        used = [m.group(1) for f in self.dir.glob(f"replay_{stamp}*.mp4")
+                if (m := re.fullmatch(rf"replay_{stamp}(?:_(\d+))?\.mp4", f.name))]
+        if not used:
+            return f"replay_{stamp}.mp4"
+        return f"replay_{stamp}_{max(int(u or 1) for u in used) + 1}.mp4"
+
+    def _prune(self, keep: Path) -> None:
+        """Newest first; drop saves past KEEP_FILES or KEEP_BYTES (never the one just made)."""
+        files = sorted((f for f in self.dir.iterdir() if f.is_file() and REPLAY_RE.fullmatch(f.name)),
+                       key=lambda f: f.stat().st_mtime, reverse=True)
+        total = 0
+        for i, f in enumerate(files):
+            total += f.stat().st_size
+            if f != keep and (i >= KEEP_FILES or total > KEEP_BYTES):
+                try:
+                    f.unlink()
+                    side = f.with_suffix(".json")
+                    if side.exists():
+                        side.unlink()
+                except OSError as e:
+                    print(f"[export] could not remove {f.name}: {e}", flush=True)
+
     def file(self, name: str) -> Optional[Path]:
-        if not re.fullmatch(r"joined_\d{8}_\d{6}\.mp4", name):
+        if not REPLAY_RE.fullmatch(name):
             return None
         f = self.dir / name
         return f if f.is_file() else None

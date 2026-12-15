@@ -41,6 +41,26 @@ PLAYLIST_TYPE = "application/vnd.apple.mpegurl"
 MEDIA_CACHE = "private, max-age=86400"
 
 
+# Page strings that describe the car doing the work; here the viewer does it.
+TEXT_OVERRIDES = {
+    "events": {
+        "dv_grid_hint": "Joins the recordings as they were recorded, all cameras, without re-encoding. "
+                        "Runs on this viewer, not the car; up to 60 minutes.",
+    },
+}
+
+
+def _reword(body: bytes) -> bytes:
+    try:
+        d = json.loads(body)
+    except ValueError:
+        return body
+    for section, texts in TEXT_OVERRIDES.items():
+        if isinstance(d.get(section), dict):
+            d[section].update(texts)
+    return json.dumps(d, ensure_ascii=False).encode("utf-8")
+
+
 class Reject(Exception):
     def __init__(self, status: int, code: str):
         super().__init__(code)
@@ -228,6 +248,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(404, "Not found")
         ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
         body = f.read_bytes()
+        if root is UPSTREAM_WEB and rel == "i18n/en.json":
+            body = _reword(body)
         if f.suffix == ".html" and root is UPSTREAM_WEB:
             body = self._inject(body)
             return self._send(200, body, "text/html; charset=utf-8", {"Cache-Control": "no-cache"})
